@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
+  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -18,7 +19,7 @@ import { Medicine, MedicineStatus } from "../types/medicine";
 export default function ModernDashboard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { medicines, userProfile, isSeniorMode, toggleSeniorMode, updateMedicineStatus } = useApp();
+  const { medicines, userProfile, currentRole, switchRole, isSeniorMode, toggleSeniorMode, updateMedicineStatus } = useApp();
 
   const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "taken">("all");
 
@@ -217,7 +218,16 @@ export default function ModernDashboard() {
           </Pressable>
           <Pressable
             style={styles.headerActionBtn}
-            onPress={() => router.push("/login")}
+            onPress={() => {
+              const nextRole = currentRole === "patient" ? "caregiver" : "patient";
+              switchRole(nextRole);
+              Alert.alert(
+                "Peran Aplikasi Diubah",
+                nextRole === "caregiver"
+                  ? "Beralih ke Mode Pendamping Keluarga."
+                  : "Beralih ke Mode Pasien Utama."
+              );
+            }}
           >
             <Ionicons name="swap-horizontal" size={20} color={colors.primary} />
           </Pressable>

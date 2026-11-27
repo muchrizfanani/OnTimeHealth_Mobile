@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState } from "react";
-import { Medicine, MedicineStatus, UserProfile } from "../types/medicine";
+import React, { createContext, useContext, useMemo, useState } from "react";
 import { initialMedicines } from "../data/medicines";
+import { Medicine, MedicineStatus, UserProfile } from "../types/medicine";
+import { useAuth } from "./AuthContext";
 
 interface AppContextType {
   medicines: Medicine[];
@@ -15,40 +16,61 @@ interface AppContextType {
   takeMedicine: (id: string) => void;
 }
 
+const DEFAULT_PATIENT_PROFILE: UserProfile = {
+  name: "Ibu Siti Rahma",
+  age: 62,
+  gender: "Perempuan",
+  condition: "Hipertensi & Diabetes Tipe 2",
+  role: "patient",
+};
+
+const DEFAULT_CAREGIVER_PROFILE: UserProfile = {
+  name: "Rizky (Anak / Pengasuh)",
+  age: 26,
+  gender: "Laki-laki",
+  condition: "Pendamping Pasien Ibu Siti",
+  role: "caregiver",
+};
+
+function buildProfileForRole(
+  role: "patient" | "caregiver",
+  customName?: string
+): UserProfile {
+  const base = role === "caregiver" ? DEFAULT_CAREGIVER_PROFILE : DEFAULT_PATIENT_PROFILE;
+  return {
+    ...base,
+    name: customName?.trim() ? customName.trim() : base.name,
+  };
+}
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
   const [medicines, setMedicines] = useState<Medicine[]>(initialMedicines);
   const [isSeniorMode, setIsSeniorMode] = useState<boolean>(false);
-  const [currentRole, setCurrentRole] = useState<"patient" | "caregiver">("patient");
+  const [roleOverride, setRoleOverride] = useState<{
+    userId: string | null;
+    role: "patient" | "caregiver";
+  } | null>(null);
 
-  const [userProfile, setUserProfile] = useState<UserProfile>({
-    name: "Ibu Siti Rahma",
-    age: 62,
-    gender: "Perempuan",
-    condition: "Hipertensi & Diabetes Tipe 2",
-    role: "patient",
-  });
+  const userId = user?.id ?? null;
+  const defaultRole: "patient" | "caregiver" =
+    user?.user_metadata?.role === "caregiver" ? "caregiver" : "patient";
+  const currentRole: "patient" | "caregiver" =
+    roleOverride && roleOverride.userId === userId ? roleOverride.role : defaultRole;
+
+  const userProfile = useMemo(() => {
+    const metaRole = user?.user_metadata?.role === "caregiver" ? "caregiver" : "patient";
+    const metaName =
+      typeof user?.user_metadata?.full_name === "string" && metaRole === currentRole
+        ? user.user_metadata.full_name
+        : undefined;
+    return buildProfileForRole(currentRole, metaName);
+  }, [currentRole, user]);
 
   const switchRole = (role: "patient" | "caregiver") => {
-    setCurrentRole(role);
-    if (role === "caregiver") {
-      setUserProfile({
-        name: "Rizky (Anak / Pengasuh)",
-        age: 26,
-        gender: "Laki-laki",
-        condition: "Pendamping Pasien Ibu Siti",
-        role: "caregiver",
-      });
-    } else {
-      setUserProfile({
-        name: "Ibu Siti Rahma",
-        age: 62,
-        gender: "Perempuan",
-        condition: "Hipertensi & Diabetes Tipe 2",
-        role: "patient",
-      });
-    }
+    setRoleOverride({ userId, role });
   };
 
   const toggleSeniorMode = () => {

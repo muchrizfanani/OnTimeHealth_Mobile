@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
+import { useAuth } from "../context/AuthContext";
 import { simulateCloudSync } from "../services/healthApiService";
 import { colors, shadows } from "../styles/theme";
 
@@ -21,6 +22,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { userProfile, medicines, currentRole, switchRole, isSeniorMode, toggleSeniorMode } = useApp();
+  const { user, signOut, authActionLoading } = useAuth();
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [stockAlertEnabled, setStockAlertEnabled] = useState(true);
@@ -74,10 +76,23 @@ export default function ProfileScreen() {
   };
 
   const handleLogout = () => {
-    Alert.alert("Keluar Akun", "Apakah Anda ingin keluar atau berganti akun?", [
-      { text: "Batal", style: "cancel" },
-      { text: "Ganti Akun", onPress: () => router.push("/login") },
-    ]);
+    Alert.alert(
+      "Keluar Akun",
+      "Apakah Anda yakin ingin keluar dari sesi Supabase ini?",
+      [
+        { text: "Batal", style: "cancel" },
+        {
+          text: "Keluar",
+          style: "destructive",
+          onPress: async () => {
+            const res = await signOut();
+            if (!res.success) {
+              Alert.alert("Gagal Keluar", res.error ?? "Tidak dapat mengakhiri sesi.");
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -110,6 +125,11 @@ export default function ProfileScreen() {
                 <Text style={styles.userMeta}>
                   {userProfile.gender} • {userProfile.age} Tahun
                 </Text>
+                {user?.email && (
+                  <Text style={styles.userEmailText} numberOfLines={1}>
+                    {user.email}
+                  </Text>
+                )}
                 <View style={styles.roleBadge}>
                   <Ionicons
                     name={currentRole === "patient" ? "person" : "people"}
@@ -365,9 +385,19 @@ export default function ProfileScreen() {
 
             <View style={styles.menuDivider} />
 
-            <Pressable style={styles.logoutBtn} onPress={handleLogout}>
-              <Ionicons name="log-out-outline" size={20} color={colors.statusMissed} />
-              <Text style={styles.logoutText}>Ganti Akun / Masuk Ulang</Text>
+            <Pressable
+              style={[styles.logoutBtn, authActionLoading && { opacity: 0.6 }]}
+              onPress={handleLogout}
+              disabled={authActionLoading}
+            >
+              {authActionLoading ? (
+                <ActivityIndicator size="small" color={colors.statusMissed} />
+              ) : (
+                <Ionicons name="log-out-outline" size={20} color={colors.statusMissed} />
+              )}
+              <Text style={styles.logoutText}>
+                {authActionLoading ? "Mengakhiri Sesi..." : "Keluar Akun (Sign Out)"}
+              </Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -457,6 +487,12 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 2,
     fontWeight: "600",
+  },
+  userEmailText: {
+    fontSize: 12,
+    color: colors.primaryDark,
+    marginTop: 2,
+    fontWeight: "700",
   },
   roleBadge: {
     flexDirection: "row",
