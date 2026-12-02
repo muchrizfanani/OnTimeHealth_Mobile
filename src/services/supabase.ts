@@ -41,7 +41,7 @@ async function clearStoredChunks(safeKey: string): Promise<void> {
  * secara aman tanpa menggunakan AsyncStorage.
  * Mendukung chunking otomatis jika payload session melebihi batas 2KB SecureStore.
  */
-const ExpoSecureStoreAdapter = {
+export const ExpoSecureStoreAdapter = {
   getItem: async (key: string): Promise<string | null> => {
     if (Platform.OS === "web") {
       if (typeof window !== "undefined" && window.localStorage) {

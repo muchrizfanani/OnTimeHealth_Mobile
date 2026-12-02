@@ -3,14 +3,15 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { AppProvider } from "../context/AppContext";
+import { AppProvider, useApp } from "../context/AppContext";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { colors, shadows } from "../styles/theme";
 
 function RootNavigator() {
   const { session, loading } = useAuth();
+  const { isAppStateReady } = useApp();
 
-  if (loading) {
+  if (loading || !isAppStateReady) {
     return (
       <View style={styles.loadingContainer}>
         <View style={styles.loadingBadge}>
@@ -23,7 +24,7 @@ function RootNavigator() {
           style={styles.loadingSpinner}
         />
         <Text style={styles.loadingSubtitle}>
-          Memeriksa sesi autentikasi aman...
+          Memulihkan sesi dan data aplikasi...
         </Text>
       </View>
     );
