@@ -14,17 +14,29 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
+import { cancelMedicationReminders } from "../lib/medication-reminders";
 import { colors, shadows } from "../styles/theme";
 import { Medicine, MedicineStatus } from "../types/medicine";
+import {
+  formatMedicineReminderTimes,
+  getMedicineReminderTimes,
+} from "../utils/medicineLogic";
 
 export default function ScheduleScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { medicines, takeMedicine, snoozeMedicine, updateMedicineStatus, isSeniorMode } = useApp();
+  const {
+    medicines,
+    takeMedicine,
+    snoozeMedicine,
+    updateMedicineStatus,
+    deleteMedicine,
+    isSeniorMode,
+  } = useApp();
 
-  const [selectedDay, setSelectedDay] = useState("Hari Ini");
   const [selectedPeriod, setSelectedPeriod] = useState<"Semua" | "Pagi" | "Siang" | "Sore" | "Malam">("Semua");
   const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "taken">("all");
+  const [isUpdatingMedicine, setIsUpdatingMedicine] = useState(false);
 
   // Modals state
   const [snoozeModalVisible, setSnoozeModalVisible] = useState(false);
@@ -32,16 +44,6 @@ export default function ScheduleScreen() {
   const [activeMedicine, setActiveMedicine] = useState<Medicine | null>(null);
   const [skipReason, setSkipReason] = useState("Lupa membawa obat");
   const [customSkipReason, setCustomSkipReason] = useState("");
-
-  const days = [
-    { label: "Sen", date: "20" },
-    { label: "Sel", date: "21" },
-    { label: "Rab", date: "22" },
-    { label: "Hari Ini", date: "23", isToday: true },
-    { label: "Jum", date: "24" },
-    { label: "Sab", date: "25" },
-    { label: "Min", date: "26" },
-  ];
 
   const periods = ["Semua", "Pagi", "Siang", "Sore", "Malam"] as const;
 
@@ -56,7 +58,9 @@ export default function ScheduleScreen() {
   const filteredMedicines = medicines.filter((m) => {
     // Filter period
     if (selectedPeriod !== "Semua") {
-      if (getTimePeriod(m.time) !== selectedPeriod) return false;
+      if (!getMedicineReminderTimes(m).some((time) => getTimePeriod(time) === selectedPeriod)) {
+        return false;
+      }
     }
     // Filter status
     if (filterStatus === "taken") return m.status === "taken";
@@ -67,9 +71,20 @@ export default function ScheduleScreen() {
   const takenCount = medicines.filter((m) => m.status === "taken").length;
   const totalCount = medicines.length;
 
-  const handleTake = (med: Medicine) => {
-    takeMedicine(med.id);
-    Alert.alert("✅ Selesai", `Obat ${med.name} telah dicatat sudah diminum.`);
+  const handleTake = async (med: Medicine) => {
+    if (med.status === "taken" || isUpdatingMedicine) return;
+    setIsUpdatingMedicine(true);
+    try {
+      await takeMedicine(med.id);
+      Alert.alert("Selesai", `Obat ${med.name} telah dicatat sudah diminum.`);
+    } catch (error) {
+      Alert.alert(
+        "Gagal menyimpan status obat",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    } finally {
+      setIsUpdatingMedicine(false);
+    }
   };
 
   const handleOpenSnooze = (med: Medicine) => {
@@ -77,11 +92,25 @@ export default function ScheduleScreen() {
     setSnoozeModalVisible(true);
   };
 
-  const handleApplySnooze = (minutes: number) => {
+  const handleApplySnooze = async (minutes: number) => {
+    if (isUpdatingMedicine) return;
     if (activeMedicine) {
-      snoozeMedicine(activeMedicine.id, minutes);
-      setSnoozeModalVisible(false);
-      Alert.alert("⏰ Alarm Ditunda", `Pengingat untuk ${activeMedicine.name} ditunda ${minutes} menit.`);
+      setIsUpdatingMedicine(true);
+      try {
+        await snoozeMedicine(activeMedicine.id, minutes);
+        setSnoozeModalVisible(false);
+        Alert.alert(
+          "Status ditandai ditunda",
+          `Status ${activeMedicine.name} ditandai ditunda ${minutes} menit. Ini simulasi; alarm ulang belum dijadwalkan.`,
+        );
+      } catch (error) {
+        Alert.alert(
+          "Gagal menyimpan status obat",
+          error instanceof Error ? error.message : "Silakan coba lagi.",
+        );
+      } finally {
+        setIsUpdatingMedicine(false);
+      }
     }
   };
 
@@ -90,14 +119,71 @@ export default function ScheduleScreen() {
     setSkipModalVisible(true);
   };
 
-  const handleConfirmSkip = () => {
+  const handleConfirmSkip = async () => {
+    if (isUpdatingMedicine) return;
     if (activeMedicine) {
       const finalReason = customSkipReason.trim() || skipReason;
-      updateMedicineStatus(activeMedicine.id, "missed", finalReason);
-      setSkipModalVisible(false);
-      setCustomSkipReason("");
-      Alert.alert("⚠️ Dosis Dilewati", `Dosis ${activeMedicine.name} dilewati dengan alasan: "${finalReason}".`);
+      setIsUpdatingMedicine(true);
+      try {
+        await updateMedicineStatus(activeMedicine.id, "missed", finalReason);
+        setSkipModalVisible(false);
+        setCustomSkipReason("");
+        Alert.alert(
+          "Dosis dilewati",
+          `Dosis ${activeMedicine.name} dilewati dengan alasan: "${finalReason}".`,
+        );
+      } catch (error) {
+        Alert.alert(
+          "Gagal menyimpan status obat",
+          error instanceof Error ? error.message : "Silakan coba lagi.",
+        );
+      } finally {
+        setIsUpdatingMedicine(false);
+      }
     }
+  };
+
+  const handleConfirmDelete = async (medicine: Medicine) => {
+    if (isUpdatingMedicine) return;
+    setIsUpdatingMedicine(true);
+    try {
+      await deleteMedicine(medicine.id);
+      try {
+        await cancelMedicationReminders(medicine.id);
+      } catch (error) {
+        Alert.alert(
+          "Jadwal dihapus, pengingat belum dibatalkan",
+          error instanceof Error ? error.message : "Silakan batalkan notifikasi dari pengaturan perangkat.",
+        );
+        return;
+      }
+      Alert.alert("Jadwal dihapus", `Jadwal ${medicine.name} berhasil dihapus.`);
+    } catch (error) {
+      Alert.alert(
+        "Gagal menghapus jadwal",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    } finally {
+      setIsUpdatingMedicine(false);
+    }
+  };
+
+  const handleDelete = (medicine: Medicine) => {
+    if (isUpdatingMedicine) return;
+    Alert.alert(
+      "Hapus jadwal obat?",
+      `Jadwal ${medicine.name} akan dihapus. Riwayat minumnya yang terkait juga akan terhapus dan tindakan ini tidak dapat dibatalkan.`,
+      [
+        { text: "Batal", style: "cancel" },
+        {
+          text: "Hapus",
+          style: "destructive",
+          onPress: () => {
+            void handleConfirmDelete(medicine);
+          },
+        },
+      ],
+    );
   };
 
   const getStatusBadge = (status: MedicineStatus) => {
@@ -116,8 +202,12 @@ export default function ScheduleScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.content, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 80 }]}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Top Bar */}
           <View style={styles.topBar}>
             <View>
@@ -134,29 +224,18 @@ export default function ScheduleScreen() {
             </Pressable>
           </View>
 
-          {/* Day Calendar Strip */}
-          <View style={styles.calendarStrip}>
-            {days.map((item) => {
-              const isSelected = selectedDay === item.label;
-              return (
-                <Pressable
-                  key={item.label}
-                  style={[
-                    styles.dayCard,
-                    isSelected && styles.dayCardActive,
-                  ]}
-                  onPress={() => setSelectedDay(item.label)}
-                >
-                  <Text style={[styles.dayLabel, isSelected && styles.dayLabelActive]}>
-                    {item.label}
-                  </Text>
-                  <Text style={[styles.dateText, isSelected && styles.dateTextActive]}>
-                    {item.date}
-                  </Text>
-                  {item.isToday && !isSelected && <View style={styles.todayDot} />}
-                </Pressable>
-              );
-            })}
+          <View style={styles.daySummary}>
+            <Ionicons name="calendar-outline" size={20} color={colors.primary} />
+            <View>
+              <Text style={styles.daySummaryTitle}>Jadwal harian</Text>
+              <Text style={styles.daySummaryDate}>
+                {new Intl.DateTimeFormat("id-ID", {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                }).format(new Date())}
+              </Text>
+            </View>
           </View>
 
           {/* Daily Progress Ribbon */}
@@ -166,10 +245,16 @@ export default function ScheduleScreen() {
             </View>
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={styles.progressTitle}>
-                {takenCount === totalCount ? "Semua Obat Telah Diminum! 🎉" : `${takenCount} dari ${totalCount} Dosis Selesai`}
+                {totalCount === 0
+                  ? "Belum ada jadwal obat"
+                  : takenCount === totalCount
+                    ? "Semua Obat Telah Diminum! 🎉"
+                    : `${takenCount} dari ${totalCount} Dosis Selesai`}
               </Text>
               <Text style={styles.progressSub}>
-                {totalCount - takenCount} obat tersisa untuk hari ini.
+                {totalCount === 0
+                  ? "Tambahkan jadwal agar dapat memantau dosis."
+                  : `${totalCount - takenCount} obat tersisa untuk hari ini.`}
               </Text>
             </View>
             <View style={styles.progressPill}>
@@ -280,7 +365,9 @@ export default function ScheduleScreen() {
                     <View style={{ alignItems: "flex-end" }}>
                       <View style={styles.timeTag}>
                         <Ionicons name="time-outline" size={13} color={colors.primary} />
-                        <Text style={styles.timeText}>{item.time}</Text>
+                        <Text numberOfLines={2} style={styles.timeText}>
+                          {formatMedicineReminderTimes(item)}
+                        </Text>
                       </View>
                       <Text style={styles.periodTag}>{period}</Text>
                     </View>
@@ -308,7 +395,7 @@ export default function ScheduleScreen() {
                     <View style={styles.missedReasonBox}>
                       <Ionicons name="alert-circle" size={14} color={colors.statusMissed} />
                       <Text style={styles.missedReasonText}>
-                        Alasan: "{item.missedReason}"
+                        Alasan: &quot;{item.missedReason}&quot;
                       </Text>
                     </View>
                   )}
@@ -322,6 +409,7 @@ export default function ScheduleScreen() {
                         isSeniorMode && { paddingVertical: 12 },
                       ]}
                       onPress={() => handleTake(item)}
+                      disabled={isUpdatingMedicine || item.status === "taken"}
                     >
                       <Ionicons
                         name={item.status === "taken" ? "checkmark-done" : "checkmark-circle"}
@@ -336,6 +424,7 @@ export default function ScheduleScreen() {
                     <Pressable
                       style={styles.snoozeBtn}
                       onPress={() => handleOpenSnooze(item)}
+                      disabled={isUpdatingMedicine || item.status === "taken"}
                     >
                       <Ionicons name="timer-outline" size={16} color={colors.statusSnoozed} />
                       <Text style={styles.snoozeBtnText}>Tunda</Text>
@@ -344,11 +433,26 @@ export default function ScheduleScreen() {
                     <Pressable
                       style={styles.skipBtn}
                       onPress={() => handleOpenSkip(item)}
+                      disabled={isUpdatingMedicine || item.status === "taken"}
                     >
                       <Ionicons name="close-circle-outline" size={16} color={colors.statusMissed} />
                       <Text style={styles.skipBtnText}>Lewatkan</Text>
                     </Pressable>
                   </View>
+                  <Pressable
+                    style={styles.deleteBtn}
+                    onPress={() => handleDelete(item)}
+                    disabled={isUpdatingMedicine}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Hapus jadwal ${item.name}`}
+                  >
+                    <Ionicons
+                      name="trash-outline"
+                      size={16}
+                      color={colors.statusMissed}
+                    />
+                    <Text style={styles.deleteBtnText}>Hapus Jadwal</Text>
+                  </Pressable>
                 </View>
               );
             })}
@@ -372,7 +476,7 @@ export default function ScheduleScreen() {
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Tunda Pengingat</Text>
             <Text style={styles.modalSubtitle}>
-              Pilih berapa menit ingin menunda alarm obat {activeMedicine?.name}:
+              Pilih berapa menit untuk menandai status obat {activeMedicine?.name} sebagai ditunda. Ini tidak menjadwalkan alarm ulang.
             </Text>
 
             <View style={{ gap: 10, marginTop: 14 }}>
@@ -381,6 +485,7 @@ export default function ScheduleScreen() {
                   key={mins}
                   style={styles.snoozeOptionBtn}
                   onPress={() => handleApplySnooze(mins)}
+                  disabled={isUpdatingMedicine}
                 >
                   <Ionicons name="time-outline" size={18} color={colors.primary} />
                   <Text style={styles.snoozeOptionText}>Tunda {mins} Menit</Text>
@@ -457,12 +562,14 @@ export default function ScheduleScreen() {
               <Pressable
                 style={[styles.modalActionBtn, { backgroundColor: "#F1F5F9" }]}
                 onPress={() => setSkipModalVisible(false)}
+                disabled={isUpdatingMedicine}
               >
                 <Text style={{ fontWeight: "700", color: colors.textSecondary }}>Batal</Text>
               </Pressable>
               <Pressable
                 style={[styles.modalActionBtn, { backgroundColor: colors.statusMissed }]}
                 onPress={handleConfirmSkip}
+                disabled={isUpdatingMedicine}
               >
                 <Text style={{ fontWeight: "800", color: "#FFF" }}>Simpan Lewat</Text>
               </Pressable>
@@ -522,6 +629,29 @@ const styles = StyleSheet.create({
     color: "#FFF",
     fontSize: 13,
     fontWeight: "800",
+  },
+  daySummary: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: colors.cardBackground,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 14,
+    marginBottom: 14,
+    ...shadows.subtle,
+  },
+  daySummaryTitle: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  daySummaryDate: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+    textTransform: "capitalize",
   },
   calendarStrip: {
     flexDirection: "row",
@@ -707,6 +837,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     color: colors.primary,
+    maxWidth: 128,
+    textAlign: "right",
   },
   periodTag: {
     fontSize: 10,
@@ -819,6 +951,25 @@ const styles = StyleSheet.create({
   skipBtnText: {
     color: colors.statusMissed,
     fontSize: 11,
+    fontWeight: "700",
+  },
+  deleteBtn: {
+    minHeight: 40,
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.statusMissedBorder,
+    backgroundColor: colors.statusMissedBg,
+  },
+  deleteBtnText: {
+    color: colors.statusMissed,
+    fontSize: 12,
     fontWeight: "700",
   },
   emptyCard: {

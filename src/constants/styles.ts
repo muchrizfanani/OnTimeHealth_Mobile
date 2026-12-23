@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { colors as themeColors, shadows as themeShadows } from "../styles/theme";
+import { shadows as themeShadows } from "../styles/theme";
 
 export const colors = {
   bg: "#F8FAFC",

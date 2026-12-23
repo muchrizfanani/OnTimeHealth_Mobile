@@ -4,6 +4,7 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, shadows } from "../styles/theme";
+import { useApp } from "../context/AppContext";
 
 interface NavItem {
   label: string;
@@ -31,11 +32,15 @@ export default function BottomNav() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const { currentRole } = useApp();
+  const visibleItems = currentRole === "caregiver"
+    ? items.filter((item) => item.route === "/caregiver" || item.route === "/profile")
+    : items.filter((item) => item.route !== "/caregiver");
 
   return (
     <View style={[styles.navContainer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
       <View style={styles.navBar}>
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const isActive = pathname === item.route;
           return (
             <Pressable
@@ -82,17 +87,17 @@ const styles = StyleSheet.create({
   },
   navBar: {
     flexDirection: "row",
-    justifyContent: "space-around",
     alignItems: "center",
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   navItem: {
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 2,
     borderRadius: 16,
-    minWidth: 62,
+    minWidth: 0,
   },
   navItemActive: {
     backgroundColor: colors.primaryLightest,

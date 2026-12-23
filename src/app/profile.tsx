@@ -9,96 +9,185 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
-import { simulateCloudSync } from "../services/healthApiService";
 import { colors, shadows } from "../styles/theme";
+
+function readableError(problem: unknown, fallback: string) {
+  if (problem && typeof problem === "object") {
+    const error = problem as { message?: unknown; code?: unknown };
+    const code = typeof error.code === "string" ? error.code : "";
+    const message = typeof error.message === "string" ? error.message : "";
+    if (code.startsWith("PGRST") || code === "42703" || code === "42883") {
+      return "Database Supabase belum diperbarui. Terapkan migration terbaru, lalu coba lagi.";
+    }
+    if (message) return message;
+  }
+  return problem instanceof Error ? problem.message : fallback;
+}
+
+function ProfileEditor({
+  profile,
+  onSave,
+}: {
+  profile: { name: string; age?: number; gender?: "Laki-laki" | "Perempuan"; condition: string };
+  onSave: (profile: { name: string; age?: number; gender?: "Laki-laki" | "Perempuan"; condition: string }) => Promise<void>;
+}) {
+  const [name, setName] = useState(profile.name);
+  const [age, setAge] = useState(profile.age ? String(profile.age) : "");
+  const [gender, setGender] = useState(profile.gender);
+  const [condition, setCondition] = useState(profile.condition);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (!name.trim()) return Alert.alert("Nama wajib diisi", "Masukkan nama yang ingin ditampilkan.");
+    const parsedAge = age.trim() ? Number(age) : undefined;
+    if (parsedAge !== undefined && (!Number.isInteger(parsedAge) || parsedAge < 1 || parsedAge > 120)) {
+      return Alert.alert("Umur tidak valid", "Masukkan umur antara 1 sampai 120 tahun.");
+    }
+    setSaving(true);
+    try {
+      await onSave({ name: name.trim(), age: parsedAge, gender, condition: condition.trim() });
+      Alert.alert("Profil tersimpan", "Perubahan profil berhasil disimpan.");
+    } catch (error) {
+      Alert.alert("Gagal menyimpan", readableError(error, "Coba lagi."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <View style={styles.sectionBox}>
+      <Text style={styles.sectionTitle}>Lengkapi Profil</Text>
+      <Text style={styles.sectionDesc}>Riwayat medis diisi oleh Anda dan bukan diagnosis dari aplikasi.</Text>
+      <Text style={styles.inputLabel}>Nama</Text>
+      <TextInput style={styles.profileInput} value={name} onChangeText={setName} placeholder="Nama lengkap" autoCapitalize="words" />
+      <Text style={styles.inputLabel}>Umur (opsional)</Text>
+      <TextInput style={styles.profileInput} value={age} onChangeText={(value) => setAge(value.replace(/[^0-9]/g, ""))} placeholder="Contoh: 60" keyboardType="number-pad" />
+      <Text style={styles.inputLabel}>Gender (opsional)</Text>
+      <View style={styles.genderRow}>
+        {(["Perempuan", "Laki-laki"] as const).map((item) => (
+          <Pressable key={item} style={[styles.genderButton, gender === item && styles.genderButtonActive]} onPress={() => setGender(gender === item ? undefined : item)}>
+            <Text style={[styles.genderButtonText, gender === item && styles.genderButtonTextActive]}>{item}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.inputLabel}>Riwayat medis (opsional)</Text>
+      <TextInput style={[styles.profileInput, styles.profileTextarea]} value={condition} onChangeText={setCondition} placeholder="Tulis sesuai informasi dari tenaga kesehatan" multiline textAlignVertical="top" />
+      <Pressable style={[styles.syncBtn, saving && { opacity: 0.7 }]} disabled={saving} onPress={save}>
+        {saving ? <ActivityIndicator color="#FFF" /> : <Text style={styles.syncBtnText}>Simpan Profil</Text>}
+      </Pressable>
+    </View>
+  );
+}
+
+function CaregiverConnectionCard({
+  role, linkedPatient, connectedCaregivers, isLoading, error, createInvite, redeemInvite, unlink, disconnectCaregiver,
+}: {
+  role: "patient" | "caregiver";
+  linkedPatient: { id: string; name: string; condition: string } | null;
+  connectedCaregivers: { id: string; name: string }[];
+  isLoading: boolean;
+  error: string | null;
+  createInvite: () => Promise<string>;
+  redeemInvite: (code: string) => Promise<void>;
+  unlink: () => Promise<void>;
+  disconnectCaregiver: (caregiverId: string) => Promise<void>;
+}) {
+  const [code, setCode] = useState("");
+  const [invite, setInvite] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try { await action(); }
+    catch (problem) { Alert.alert("Tidak berhasil", readableError(problem, "Coba lagi.")); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <View style={styles.sectionBox}>
+      <Text style={styles.sectionTitle}>Hubungan Pendamping</Text>
+      {error ? <Text style={styles.sectionDesc}>{error}</Text> : null}
+      {role === "patient" ? <>
+        <Text style={styles.sectionDesc}>Buat kode dan bagikan langsung kepada pendamping. Kode berlaku 30 menit dan hanya dapat digunakan sekali.</Text>
+        {invite ? <View style={styles.inviteCodeBox}><Text style={styles.inviteCode}>{invite}</Text></View> : null}
+        {isLoading ? <Text style={styles.sectionDesc}>Memeriksa status pendamping...</Text> : connectedCaregivers.map((caregiver) => (
+          <View key={caregiver.id} style={styles.connectedCaregiverRow}>
+            <Text style={styles.linkedPatientName}>Terhubung: {caregiver.name}</Text>
+            <Pressable style={styles.unlinkButton} onPress={() => Alert.alert("Putuskan pendamping?", `${caregiver.name} tidak dapat melihat data Anda lagi.`, [{ text: "Batal", style: "cancel" }, { text: "Putuskan", style: "destructive", onPress: () => void run(() => disconnectCaregiver(caregiver.id)) }])}>
+              <Text style={styles.unlinkText}>Putuskan</Text>
+            </Pressable>
+          </View>
+        ))}
+        <Pressable style={[styles.syncBtn, busy && { opacity: 0.7 }]} disabled={busy} onPress={() => void run(async () => setInvite(await createInvite()))}>
+          {busy ? <ActivityIndicator color="#FFF" /> : <Text style={styles.syncBtnText}>Buat Kode Undangan</Text>}
+        </Pressable>
+      </> : <>
+        {isLoading ? <Text style={styles.sectionDesc}>Memuat hubungan akun...</Text> : linkedPatient ? <>
+          <Text style={styles.linkedPatientName}>Terhubung dengan {linkedPatient.name}</Text>
+          <Text style={styles.sectionDesc}>{linkedPatient.condition || "Riwayat medis belum diisi"}</Text>
+          <Pressable style={[styles.unlinkButton, busy && { opacity: 0.7 }]} disabled={busy} onPress={() => Alert.alert("Putuskan hubungan?", "Anda tidak akan dapat melihat jadwal pasien ini.", [{ text: "Batal", style: "cancel" }, { text: "Putuskan", style: "destructive", onPress: () => void run(unlink) }])}>
+            <Text style={styles.unlinkText}>Putuskan Hubungan</Text>
+          </Pressable>
+        </> : <>
+          <Text style={styles.sectionDesc}>Masukkan kode undangan yang diberikan pasien.</Text>
+          <TextInput style={styles.profileInput} value={code} onChangeText={(value) => setCode(value.toUpperCase())} placeholder="Kode undangan" autoCapitalize="characters" />
+          <Pressable style={[styles.syncBtn, busy && { opacity: 0.7 }]} disabled={busy || !code.trim()} onPress={() => void run(() => redeemInvite(code))}>
+            {busy ? <ActivityIndicator color="#FFF" /> : <Text style={styles.syncBtnText}>Hubungkan ke Pasien</Text>}
+          </Pressable>
+        </>}
+      </>}
+    </View>
+  );
+}
 
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { userProfile, medicines, currentRole, switchRole, isSeniorMode, toggleSeniorMode } = useApp();
-  const { user, signOut, authActionLoading } = useAuth();
+  const {
+    userProfile, currentRole, isSeniorMode, toggleSeniorMode,
+    saveProfile, linkedPatient, connectedCaregivers, isLoadingRelationship, relationshipError,
+    createCaregiverInvite, redeemCaregiverInvite, unlinkPatient, disconnectCaregiver,
+  } = useApp();
+  const { signOut } = useAuth();
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [stockAlertEnabled, setStockAlertEnabled] = useState(true);
 
-  // State untuk Fitur Cloud Sync Asynchronous
-  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
-  const [syncId, setSyncId] = useState<string | null>(null);
-
-  const handleCallDoctor = () => {
-    Alert.alert("Telepon Dokter", "Menghubungi dr. Hendra, Sp.PD (Klinik Mitra Sehat)...");
-  };
-
-  const handleCallCaregiver = () => {
-    Alert.alert("Telepon Keluarga", "Menghubungi Rizky Fanani (Pendamping Pasien)...");
-  };
-
-  const handleSwitchRolePress = (role: "patient" | "caregiver") => {
-    switchRole(role);
-    Alert.alert(
-      "Peran Berhasil Diubah",
-      role === "patient"
-        ? "Anda sekarang masuk sebagai Pasien (Ibu Siti Rahma)."
-        : "Anda sekarang masuk sebagai Pendamping (Keluarga Ibu Siti)."
-    );
-  };
-
-  // ===============================================================
-  // RUBRIK MODUL 3: Penggunaan .then(), .resolve(), dan .reject()
-  // ===============================================================
-  const handleSyncCloud = () => {
-    setIsSyncingCloud(true);
-
-    simulateCloudSync(userProfile.name, medicines.length)
-      .then((syncRes) => {
-        // Blok .then() berjalan ketika Promise memanggil resolve()
-        setLastSyncTime(syncRes.completedAt);
-        setSyncId(syncRes.syncId);
-        Alert.alert(
-          "☁️ Sinkronisasi Cloud Berhasil (.resolve)",
-          `Data obat ${userProfile.name} berhasil diunggah ke server cloud:\n\n• ID Sync: ${syncRes.syncId}\n• Status: ${syncRes.serverStatus}\n• Item: ${syncRes.itemsUploaded} data obat\n• Waktu: ${syncRes.completedAt}`
-        );
-      })
-      .catch((err: Error) => {
-        // Blok .catch() berjalan ketika Promise memanggil reject()
-        Alert.alert("⚠️ Gagal Sinkronisasi (.reject)", err.message);
-      })
-      .finally(() => {
-        setIsSyncingCloud(false);
-      });
-  };
-
   const handleLogout = () => {
-    Alert.alert(
-      "Keluar Akun",
-      "Apakah Anda yakin ingin keluar dari sesi Supabase ini?",
-      [
-        { text: "Batal", style: "cancel" },
-        {
-          text: "Keluar",
-          style: "destructive",
-          onPress: async () => {
-            const res = await signOut();
-            if (!res.success) {
-              Alert.alert("Gagal Keluar", res.error ?? "Tidak dapat mengakhiri sesi.");
-            }
-          },
+    Alert.alert("Keluar Akun", "Apakah Anda ingin keluar atau berganti akun?", [
+      { text: "Batal", style: "cancel" },
+      {
+        text: "Keluar",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await signOut();
+          } catch (error) {
+            Alert.alert(
+              "Gagal keluar",
+              error instanceof Error ? error.message : "Silakan coba lagi.",
+            );
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
   return (
     <View style={styles.container}>
-      <View style={[styles.content, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 80 }]}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.badgeText}>AKUN & PENGATURAN</Text>
@@ -106,7 +195,7 @@ export default function ProfileScreen() {
               Profil Pengguna
             </Text>
             <Text style={styles.subtitle}>
-              Kelola data kesehatan, sinkronisasi cloud & kontak darurat
+              Kelola profil akun dan hubungan pendamping
             </Text>
           </View>
 
@@ -123,13 +212,8 @@ export default function ProfileScreen() {
                   {userProfile.name}
                 </Text>
                 <Text style={styles.userMeta}>
-                  {userProfile.gender} • {userProfile.age} Tahun
+                  {[userProfile.gender, userProfile.age ? `${userProfile.age} Tahun` : null].filter(Boolean).join(" • ") || "Profil belum dilengkapi"}
                 </Text>
-                {user?.email && (
-                  <Text style={styles.userEmailText} numberOfLines={1}>
-                    {user.email}
-                  </Text>
-                )}
                 <View style={styles.roleBadge}>
                   <Ionicons
                     name={currentRole === "patient" ? "person" : "people"}
@@ -149,111 +233,27 @@ export default function ProfileScreen() {
                 <Ionicons name="fitness" size={16} color={colors.primary} />
                 <Text style={styles.conditionTitle}>Diagnosis / Riwayat Medis</Text>
               </View>
-              <Text style={styles.conditionText}>{userProfile.condition}</Text>
+              <Text style={styles.conditionText}>{userProfile.condition || "Riwayat medis belum diisi"}</Text>
             </View>
           </View>
 
-          {/* =============================================================== */}
-          {/* SINKRONISASI CLOUD MEDIS (DEMO MODUL 3: .then, .resolve, .reject)  */}
-          {/* =============================================================== */}
-          <View style={styles.sectionBox}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={styles.cloudIconBox}>
-                <Ionicons name="cloud-upload" size={20} color={colors.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>Sinkronisasi Cloud Medis</Text>
-                <Text style={styles.sectionSub}>Uji Custom Promise: .resolve(), .reject(), dan .then()</Text>
-              </View>
-            </View>
+          <ProfileEditor
+            key={`${userProfile.name}-${userProfile.age ?? ""}-${userProfile.gender ?? ""}-${userProfile.condition}`}
+            profile={userProfile}
+            onSave={saveProfile}
+          />
 
-            <Text style={styles.cloudDesc}>
-              Unggah {medicines.length} jadwal obat aktif ke server database keluarga/dokter secara asynchronous.
-            </Text>
-
-            {lastSyncTime && (
-              <View style={styles.syncBadgeBox}>
-                <Ionicons name="checkmark-done-circle" size={16} color={colors.primary} />
-                <Text style={styles.syncBadgeText}>
-                  Tersinkron ({syncId}): {lastSyncTime}
-                </Text>
-              </View>
-            )}
-
-            <Pressable
-              style={[styles.syncBtn, isSyncingCloud && { opacity: 0.7 }]}
-              onPress={handleSyncCloud}
-              disabled={isSyncingCloud}
-            >
-              {isSyncingCloud ? (
-                <>
-                  <ActivityIndicator size="small" color="#FFF" />
-                  <Text style={styles.syncBtnText}>Menghubungi Cloud Server...</Text>
-                </>
-              ) : (
-                <>
-                  <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
-                  <Text style={styles.syncBtnText}>Sinkronkan Jadwal Sekarang (.then)</Text>
-                </>
-              )}
-            </Pressable>
-          </View>
-
-          {/* Quick Role Switcher */}
-          <View style={styles.sectionBox}>
-            <Text style={styles.sectionTitle}>Pilih Peran Aplikasi</Text>
-            <Text style={styles.sectionDesc}>
-              Beralih antara mode Pasien pribadi dan Pendamping Keluarga:
-            </Text>
-
-            <View style={styles.roleSelectorRow}>
-              <Pressable
-                style={[
-                  styles.roleSelectorCard,
-                  currentRole === "patient" && styles.roleSelectorCardActive,
-                ]}
-                onPress={() => handleSwitchRolePress("patient")}
-              >
-                <Ionicons
-                  name="person"
-                  size={20}
-                  color={currentRole === "patient" ? colors.primary : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.roleSelectorTitle,
-                    currentRole === "patient" && styles.roleSelectorTitleActive,
-                  ]}
-                >
-                  Pasien
-                </Text>
-                <Text style={styles.roleSelectorDesc}>Ibu Siti Rahma</Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.roleSelectorCard,
-                  currentRole === "caregiver" && styles.roleSelectorCardActive,
-                ]}
-                onPress={() => handleSwitchRolePress("caregiver")}
-              >
-                <Ionicons
-                  name="heart-half"
-                  size={20}
-                  color={currentRole === "caregiver" ? colors.primary : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.roleSelectorTitle,
-                    currentRole === "caregiver" && styles.roleSelectorTitleActive,
-                  ]}
-                >
-                  Pendamping
-                </Text>
-                <Text style={styles.roleSelectorDesc}>Rizky Fanani</Text>
-              </Pressable>
-            </View>
-          </View>
+          <CaregiverConnectionCard
+            role={currentRole}
+            linkedPatient={linkedPatient}
+            connectedCaregivers={connectedCaregivers}
+            isLoading={isLoadingRelationship}
+            error={relationshipError}
+            createInvite={createCaregiverInvite}
+            redeemInvite={redeemCaregiverInvite}
+            unlink={unlinkPatient}
+            disconnectCaregiver={disconnectCaregiver}
+          />
 
           {/* Accessibility & Senior Mode */}
           <View style={styles.sectionBox}>
@@ -286,8 +286,8 @@ export default function ProfileScreen() {
                 <Ionicons name="volume-high-outline" size={20} color={colors.primary} />
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.settingLabel}>Suara Alarm Keras</Text>
-                <Text style={styles.settingSub}>Bunyikan alarm saat jadwal obat tiba</Text>
+                <Text style={styles.settingLabel}>Preferensi Suara Alarm</Text>
+                <Text style={styles.settingSub}>Preferensi demo; alarm belum dijadwalkan</Text>
               </View>
               <Switch
                 value={soundEnabled}
@@ -303,8 +303,8 @@ export default function ProfileScreen() {
                 <Ionicons name="cube-outline" size={20} color={colors.primary} />
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.settingLabel}>Peringatan Stok Obat</Text>
-                <Text style={styles.settingSub}>Kirim notifikasi bila stok tersisa ≤ 3 dosis</Text>
+                <Text style={styles.settingLabel}>Preferensi Peringatan Stok</Text>
+                <Text style={styles.settingSub}>Preferensi demo; notifikasi belum aktif</Text>
               </View>
               <Switch
                 value={stockAlertEnabled}
@@ -312,47 +312,6 @@ export default function ProfileScreen() {
                 trackColor={{ false: "#CBD5E1", true: colors.primary }}
                 thumbColor="#FFF"
               />
-            </View>
-          </View>
-
-          {/* Emergency & Medical Contacts */}
-          <View style={styles.sectionBox}>
-            <Text style={styles.sectionTitle}>Kontak Darurat & Pendamping</Text>
-            <Text style={styles.sectionDesc}>
-              Akses cepat menghubungi dokter dan pengasuh bila dibutuhkan:
-            </Text>
-
-            {/* Dokter Contact */}
-            <View style={styles.contactCard}>
-              <View style={styles.contactAvatar}>
-                <Ionicons name="medkit" size={20} color={colors.primary} />
-              </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.contactName}>dr. Hendra, Sp.PD</Text>
-                <Text style={styles.contactRole}>Dokter Spesialis Penyakit Dalam</Text>
-                <Text style={styles.contactPhone}>0812-3456-7890</Text>
-              </View>
-              <Pressable style={styles.callIconBtn} onPress={handleCallDoctor}>
-                <Ionicons name="call" size={18} color="#FFF" />
-              </Pressable>
-            </View>
-
-            {/* Caregiver Contact */}
-            <View style={[styles.contactCard, { marginTop: 10 }]}>
-              <View style={[styles.contactAvatar, { backgroundColor: "#FEF3C7" }]}>
-                <Ionicons name="heart" size={20} color="#B45309" />
-              </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.contactName}>Rizky Fanani</Text>
-                <Text style={styles.contactRole}>Keluarga / Caregiver Pendamping</Text>
-                <Text style={styles.contactPhone}>0821-9876-5432</Text>
-              </View>
-              <Pressable
-                style={[styles.callIconBtn, { backgroundColor: "#0D9488" }]}
-                onPress={handleCallCaregiver}
-              >
-                <Ionicons name="call" size={18} color="#FFF" />
-              </Pressable>
             </View>
           </View>
 
@@ -385,19 +344,9 @@ export default function ProfileScreen() {
 
             <View style={styles.menuDivider} />
 
-            <Pressable
-              style={[styles.logoutBtn, authActionLoading && { opacity: 0.6 }]}
-              onPress={handleLogout}
-              disabled={authActionLoading}
-            >
-              {authActionLoading ? (
-                <ActivityIndicator size="small" color={colors.statusMissed} />
-              ) : (
-                <Ionicons name="log-out-outline" size={20} color={colors.statusMissed} />
-              )}
-              <Text style={styles.logoutText}>
-                {authActionLoading ? "Mengakhiri Sesi..." : "Keluar Akun (Sign Out)"}
-              </Text>
+            <Pressable style={styles.logoutBtn} onPress={handleLogout}>
+              <Ionicons name="log-out-outline" size={20} color={colors.statusMissed} />
+              <Text style={styles.logoutText}>Ganti Akun / Masuk Ulang</Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -415,6 +364,12 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: 20,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 24,
   },
   header: {
     marginBottom: 16,
@@ -487,12 +442,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 2,
     fontWeight: "600",
-  },
-  userEmailText: {
-    fontSize: 12,
-    color: colors.primaryDark,
-    marginTop: 2,
-    fontWeight: "700",
   },
   roleBadge: {
     flexDirection: "row",
@@ -596,6 +545,89 @@ const styles = StyleSheet.create({
     color: "#FFF",
     fontSize: 13,
     fontWeight: "800",
+  },
+  inputLabel: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  profileInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: colors.cardBackground,
+    color: colors.textPrimary,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+  },
+  profileTextarea: {
+    minHeight: 88,
+  },
+  genderRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  genderButton: {
+    flex: 1,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingVertical: 11,
+  },
+  genderButtonActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLightest,
+  },
+  genderButtonText: {
+    color: colors.textSecondary,
+    fontWeight: "700",
+  },
+  genderButtonTextActive: {
+    color: colors.primary,
+  },
+  inviteCodeBox: {
+    alignItems: "center",
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.primary,
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 12,
+  },
+  inviteCode: {
+    color: colors.primaryDark,
+    fontSize: 24,
+    fontWeight: "900",
+    letterSpacing: 3,
+  },
+  linkedPatientName: {
+    color: colors.textPrimary,
+    fontSize: 17,
+    fontWeight: "800",
+    marginTop: 12,
+  },
+  connectedCaregiverRow: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    marginTop: 12,
+    paddingTop: 12,
+  },
+  unlinkButton: {
+    alignSelf: "flex-start",
+    borderWidth: 1,
+    borderColor: colors.statusMissed,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 12,
+  },
+  unlinkText: {
+    color: colors.statusMissed,
+    fontWeight: "700",
   },
   sectionDesc: {
     fontSize: 12,

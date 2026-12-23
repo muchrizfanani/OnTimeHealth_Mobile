@@ -2,8 +2,6 @@
 // RUBRIK MODUL 3: Service HTTP & Pre-built Async Function
 // ===============================================================
 
-import { ApiResponse } from "../types/api";
-
 // Endpoint API Eksternal Publik yang diakses aplikasi
 export const API_BASE_URL = "https://dummyjson.com";
 

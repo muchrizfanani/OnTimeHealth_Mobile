@@ -1,5 +1,16 @@
 import { Medicine } from '../types/medicine';
 
+export const getMedicineReminderTimes = (medicine: Medicine): string[] => {
+  if (medicine.reminderTimes?.length) return medicine.reminderTimes;
+  if (medicine.frequency === 'Bila perlu (PRN)') return [];
+  return medicine.time ? [medicine.time] : [];
+};
+
+export const formatMedicineReminderTimes = (medicine: Medicine): string => {
+  const times = getMedicineReminderTimes(medicine);
+  return times.length ? times.join(' · ') : 'Sesuai kebutuhan';
+};
+
 /**
  * Menghitung persentase kepatuhan minum obat (jumlah obat 'taken' / total obat * 100)
  */

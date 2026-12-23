@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -14,21 +15,33 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
+import { formatMedicineReminderTimes } from "../utils/medicineLogic";
 import { colors, shadows } from "../styles/theme";
 
 export default function ModernReminderScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { medicines, takeMedicine, snoozeMedicine, updateMedicineStatus, isSeniorMode } = useApp();
+  const {
+    medicines,
+    isLoadingMedicines,
+    medicinesError,
+    takeMedicine,
+    snoozeMedicine,
+    updateMedicineStatus,
+    isSeniorMode,
+  } = useApp();
 
-  // Ambil obat aktif (status pending / snoozed) atau obat pertama
-  const activeMed =
-    medicines.find((m) => m.status === "pending" || m.status === "snoozed") || medicines[0];
+  const activeMed = medicines.find(
+    (m) => m.status === "pending" || m.status === "snoozed",
+  );
+  const allDosesTaken =
+    medicines.length > 0 && medicines.every((medicine) => medicine.status === "taken");
 
   const [skipModalVisible, setSkipModalVisible] = useState(false);
   const [snoozeModalVisible, setSnoozeModalVisible] = useState(false);
-  const [selectedReason, setSelectedReason] = useState("Lupa bawa obat");
+  const [selectedReason, setSelectedReason] = useState("Lupa membawa obat");
   const [customReason, setCustomReason] = useState("");
+  const [isUpdatingMedicine, setIsUpdatingMedicine] = useState(false);
 
   const commonSkipReasons = [
     "Lupa membawa obat",
@@ -38,37 +51,125 @@ export default function ModernReminderScreen() {
   ];
 
   // AKSI 1: SUDAH MINUM
-  const handleTake = () => {
-    takeMedicine(activeMed.id);
-    Alert.alert(
-      "✅ Dosis Berhasil Dicatat",
-      `Obat ${activeMed.name} telah diminum. Stok fisik otomatis berkurang menjadi ${
-        activeMed.stock !== undefined ? Math.max(0, activeMed.stock - 1) : 0
-      } dosis. Kepatuhan Anda hari ini bertambah!`,
-      [{ text: "Kembali ke Beranda", onPress: () => router.replace("/") }]
+  if (!activeMed) {
+    return (
+      <View style={styles.container}>
+        <View
+          style={[
+            styles.content,
+            {
+              paddingTop: insets.top + 12,
+              paddingBottom: 20,
+              justifyContent: "center",
+            },
+          ]}
+        >
+          <View style={styles.emptyState}>
+            {isLoadingMedicines ? (
+              <ActivityIndicator size="large" color={colors.primary} />
+            ) : (
+              <Ionicons
+                name={medicinesError ? "alert-circle-outline" : "medical-outline"}
+                size={42}
+                color={medicinesError ? colors.statusMissed : colors.primary}
+              />
+            )}
+            <Text style={styles.emptyTitle}>
+              {isLoadingMedicines
+                ? "Memuat jadwal obat..."
+                : medicinesError
+                  ? "Jadwal obat gagal dimuat"
+                  : medicines.length === 0
+                    ? "Belum ada jadwal obat"
+                    : allDosesTaken
+                      ? "Semua dosis sudah dicatat diminum"
+                      : "Tidak ada dosis aktif untuk tindakan"}
+            </Text>
+            {medicinesError ? (
+              <Text style={styles.emptyDescription}>{medicinesError}</Text>
+            ) : null}
+            {!isLoadingMedicines && !medicinesError && medicines.length > 0 ? (
+              <Text style={styles.emptyDescription}>
+                {allDosesTaken
+                  ? "Pengingat untuk jadwal ini sudah selesai."
+                  : "Periksa status obat pada halaman Jadwal."}
+              </Text>
+            ) : null}
+            {!isLoadingMedicines && !medicinesError ? (
+              <Pressable
+                style={styles.primaryActionBtn}
+                onPress={() => router.push("/add-medication")}
+              >
+                <Text style={styles.primaryActionText}>Tambah Jadwal Obat</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+        <BottomNav />
+      </View>
     );
+  }
+
+  const handleTake = async () => {
+    if (isUpdatingMedicine) return;
+    setIsUpdatingMedicine(true);
+    try {
+      await takeMedicine(activeMed.id);
+      Alert.alert(
+        "Dosis berhasil dicatat",
+        `Obat ${activeMed.name} telah dicatat diminum.`,
+        [{ text: "Kembali ke Beranda", onPress: () => router.replace("/") }],
+      );
+    } catch (error) {
+      Alert.alert(
+        "Gagal menyimpan status obat",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    } finally {
+      setIsUpdatingMedicine(false);
+    }
   };
 
-  // AKSI 2: SNOOZE / TUNDA
-  const handleApplySnooze = (minutes: number) => {
-    snoozeMedicine(activeMed.id, minutes);
-    setSnoozeModalVisible(false);
-    Alert.alert(
-      "⏰ Alarm Ditunda (Snooze)",
-      `Pengingat untuk ${activeMed.name} akan berdering kembali dalam ${minutes} menit.`
-    );
+  const handleApplySnooze = async (minutes: number) => {
+    if (isUpdatingMedicine) return;
+    setIsUpdatingMedicine(true);
+    try {
+      await snoozeMedicine(activeMed.id, minutes);
+      setSnoozeModalVisible(false);
+      Alert.alert(
+        "Status ditandai ditunda",
+        `Status ${activeMed.name} ditandai ditunda ${minutes} menit. Ini simulasi; alarm ulang belum dijadwalkan.`,
+      );
+    } catch (error) {
+      Alert.alert(
+        "Gagal menyimpan status obat",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    } finally {
+      setIsUpdatingMedicine(false);
+    }
   };
 
-  // AKSI 3: LEWATKAN DOSIS (SKIP + ALASAN)
-  const handleConfirmSkip = () => {
+  const handleConfirmSkip = async () => {
+    if (isUpdatingMedicine) return;
     const finalReason = customReason.trim() || selectedReason;
-    updateMedicineStatus(activeMed.id, "missed", finalReason);
-    setSkipModalVisible(false);
-    Alert.alert(
-      "⚠️ Dosis Terlewat Dicatat",
-      `Alasan: "${finalReason}". Laporan telah dikirim ke catatan riwayat kepatuhan & mode keluarga.`,
-      [{ text: "Kembali", onPress: () => router.replace("/") }]
-    );
+    setIsUpdatingMedicine(true);
+    try {
+      await updateMedicineStatus(activeMed.id, "missed", finalReason);
+      setSkipModalVisible(false);
+      Alert.alert(
+        "Dosis terlewat dicatat",
+        `Alasan: "${finalReason}".`,
+        [{ text: "Kembali", onPress: () => router.replace("/") }],
+      );
+    } catch (error) {
+      Alert.alert(
+        "Gagal menyimpan status obat",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    } finally {
+      setIsUpdatingMedicine(false);
+    }
   };
 
   return (
@@ -78,7 +179,6 @@ export default function ModernReminderScreen() {
           styles.content,
           {
             paddingTop: insets.top + 12,
-            paddingBottom: insets.bottom + 80,
           },
         ]}
       >
@@ -99,8 +199,9 @@ export default function ModernReminderScreen() {
         </View>
 
         <ScrollView
+          style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ alignItems: "center", paddingBottom: 20 }}
+          contentContainerStyle={{ alignItems: "center", paddingBottom: 24 }}
         >
           {/* Visual Hero Alarm (Glowing concentric mint rings) */}
           <View style={styles.heroCircleOuter}>
@@ -125,7 +226,9 @@ export default function ModernReminderScreen() {
 
           {/* Time & Title */}
           <Text style={[styles.timeLabel, isSeniorMode && { fontSize: 34 }]}>
-            {activeMed.time} WIB
+            {activeMed.frequency === "Bila perlu (PRN)"
+              ? "Sesuai kebutuhan"
+              : `${formatMedicineReminderTimes(activeMed)} WIB`}
           </Text>
           <Text style={[styles.medName, isSeniorMode && { fontSize: 28 }]}>
             {activeMed.name}
@@ -163,8 +266,13 @@ export default function ModernReminderScreen() {
             <Pressable
               style={[styles.primaryActionBtn, isSeniorMode && { paddingVertical: 22 }]}
               onPress={handleTake}
+              disabled={isUpdatingMedicine}
             >
-              <Ionicons name="checkmark-circle" size={26} color="#FFF" />
+              {isUpdatingMedicine ? (
+                <ActivityIndicator size="small" color="#FFF" />
+              ) : (
+                <Ionicons name="checkmark-circle" size={26} color="#FFF" />
+              )}
               <Text style={[styles.primaryActionText, isSeniorMode && { fontSize: 20 }]}>
                 Sudah Diminum (Take)
               </Text>
@@ -174,6 +282,7 @@ export default function ModernReminderScreen() {
             <Pressable
               style={[styles.secondaryActionBtn, isSeniorMode && { paddingVertical: 18 }]}
               onPress={() => setSnoozeModalVisible(true)}
+              disabled={isUpdatingMedicine}
             >
               <Ionicons name="timer-outline" size={22} color={colors.primaryDark} />
               <Text style={[styles.secondaryActionText, isSeniorMode && { fontSize: 17 }]}>
@@ -182,7 +291,11 @@ export default function ModernReminderScreen() {
             </Pressable>
 
             {/* OPSI 3: LEWATKAN (SKIP) */}
-            <Pressable style={styles.skipBtn} onPress={() => setSkipModalVisible(true)}>
+            <Pressable
+              style={styles.skipBtn}
+              onPress={() => setSkipModalVisible(true)}
+              disabled={isUpdatingMedicine}
+            >
               <Text style={[styles.skipBtnText, isSeniorMode && { fontSize: 16 }]}>
                 ✕ Lewatkan Dosis Ini (Skip)
               </Text>
@@ -197,7 +310,7 @@ export default function ModernReminderScreen() {
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Tunda Berapa Menit?</Text>
             <Text style={styles.modalSubtitle}>
-              Pengingat obat {activeMed.name} akan dibunyikan kembali secara otomatis.
+              Demo ini hanya menandai status ditunda. Alarm ulang tidak dijadwalkan.
             </Text>
 
             <View style={{ gap: 10, marginTop: 14 }}>
@@ -206,6 +319,7 @@ export default function ModernReminderScreen() {
                   key={mins}
                   style={styles.snoozeOptionBtn}
                   onPress={() => handleApplySnooze(mins)}
+                  disabled={isUpdatingMedicine}
                 >
                   <Ionicons name="time-outline" size={20} color={colors.primary} />
                   <Text style={styles.snoozeOptionText}>Tunda {mins} Menit</Text>
@@ -216,6 +330,7 @@ export default function ModernReminderScreen() {
             <Pressable
               style={[styles.modalCloseBtn, { marginTop: 14 }]}
               onPress={() => setSnoozeModalVisible(false)}
+              disabled={isUpdatingMedicine}
             >
               <Text style={styles.modalCloseText}>Batal</Text>
             </Pressable>
@@ -304,6 +419,21 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: 20,
+  },
+  emptyState: {
+    alignItems: "center",
+    gap: 14,
+    padding: 24,
+  },
+  emptyTitle: {
+    color: colors.textPrimary,
+    fontSize: 18,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  emptyDescription: {
+    color: colors.statusMissed,
+    textAlign: "center",
   },
   topBar: {
     flexDirection: "row",

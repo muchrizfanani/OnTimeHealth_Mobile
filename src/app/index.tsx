@@ -1,8 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -15,39 +14,63 @@ import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
 import { colors, shadows } from "../styles/theme";
 import { Medicine, MedicineStatus } from "../types/medicine";
+import { formatMedicineReminderTimes } from "../utils/medicineLogic";
 
 export default function ModernDashboard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { medicines, userProfile, currentRole, switchRole, isSeniorMode, toggleSeniorMode, updateMedicineStatus } = useApp();
+  const {
+    medicines,
+    userProfile,
+    isSeniorMode,
+    toggleSeniorMode,
+    isLoadingMedicines,
+    medicinesError,
+  } = useApp();
 
-  const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "taken">("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "taken">(
+    "all",
+  );
 
   // Logika Perhitungan Kepatuhan
   const totalCount = medicines.length;
   const takenCount = medicines.filter((m) => m.status === "taken").length;
-  const percent = totalCount > 0 ? Math.round((takenCount / totalCount) * 100) : 0;
-  const nextMed = medicines.find((m) => m.status === "pending" || m.status === "snoozed");
+  const percent =
+    totalCount > 0 ? Math.round((takenCount / totalCount) * 100) : 0;
+  const nextMed = medicines.find(
+    (m) => m.status === "pending" || m.status === "snoozed",
+  );
 
   // Filtered medicines
   const filteredMedicines = medicines.filter((m) => {
     if (filterStatus === "taken") return m.status === "taken";
-    if (filterStatus === "pending") return m.status === "pending" || m.status === "snoozed" || m.status === "missed";
+    if (filterStatus === "pending")
+      return (
+        m.status === "pending" ||
+        m.status === "snoozed" ||
+        m.status === "missed"
+      );
     return true;
   });
 
   // Cek stok menipis
-  const lowStockMedicines = medicines.filter((m) => m.stock !== undefined && m.stock <= 3);
+  const lowStockMedicines = medicines.filter(
+    (m) => m.stock !== undefined && m.stock <= 3,
+  );
 
   useEffect(() => {
     if (lowStockMedicines.length > 0) {
-      console.log(`[Peringatan Stok] ${lowStockMedicines.length} obat membutuhkan isi ulang (refill).`);
+      console.log(
+        `[Peringatan Stok] ${lowStockMedicines.length} obat membutuhkan isi ulang (refill).`,
+      );
     }
-  }, []);
+  }, [lowStockMedicines.length]);
 
   useEffect(() => {
-    console.log(`[Sinkronisasi Kepatuhan] ${takenCount}/${totalCount} obat tercatat diminum (${percent}%)`);
-  }, [medicines]);
+    console.log(
+      `[Sinkronisasi Kepatuhan] ${takenCount}/${totalCount} obat tercatat diminum (${percent}%)`,
+    );
+  }, [takenCount, totalCount, percent]);
 
   // Status Visual Helper
   const getStatusBadge = (status: MedicineStatus) => {
@@ -84,36 +107,36 @@ export default function ModernDashboard() {
     }
   };
 
-  const handleToggleCardStatus = (med: Medicine) => {
-    const nextMap: Record<MedicineStatus, MedicineStatus> = {
-      pending: "taken",
-      taken: "snoozed",
-      snoozed: "missed",
-      missed: "pending",
-    };
-    updateMedicineStatus(med.id, nextMap[med.status]);
-  };
-
   const renderMedicineCard = ({ item }: { item: Medicine }) => {
     const badge = getStatusBadge(item.status);
     const isLowStock = item.stock !== undefined && item.stock <= 3;
 
     return (
-      <Pressable
+      <View
         style={[
           styles.medicineCard,
           isSeniorMode && styles.medicineCardSenior,
-          item.status === "taken" && { borderLeftColor: colors.primary, borderLeftWidth: 4 },
-          item.status === "missed" && { borderLeftColor: colors.statusMissed, borderLeftWidth: 4 },
-          item.status === "snoozed" && { borderLeftColor: colors.statusSnoozed, borderLeftWidth: 4 },
+          item.status === "taken" && {
+            borderLeftColor: colors.primary,
+            borderLeftWidth: 4,
+          },
+          item.status === "missed" && {
+            borderLeftColor: colors.statusMissed,
+            borderLeftWidth: 4,
+          },
+          item.status === "snoozed" && {
+            borderLeftColor: colors.statusSnoozed,
+            borderLeftWidth: 4,
+          },
         ]}
-        onPress={() => handleToggleCardStatus(item)}
       >
         <View style={styles.cardHeaderRow}>
           <View
             style={[
               styles.formIconWrap,
-              item.status === "taken" && { backgroundColor: colors.primaryLight },
+              item.status === "taken" && {
+                backgroundColor: colors.primaryLight,
+              },
             ]}
           >
             <Ionicons
@@ -121,21 +144,27 @@ export default function ModernDashboard() {
                 item.form === "Sirup"
                   ? "water"
                   : item.form === "Injeksi"
-                  ? "color-wand"
-                  : item.form === "Kapsul"
-                  ? "medical"
-                  : "disc"
+                    ? "color-wand"
+                    : item.form === "Kapsul"
+                      ? "medical"
+                      : "disc"
               }
               size={isSeniorMode ? 24 : 20}
-              color={item.status === "taken" ? colors.primary : colors.textSecondary}
+              color={
+                item.status === "taken" ? colors.primary : colors.textSecondary
+              }
             />
           </View>
 
           <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={[styles.cardMedName, isSeniorMode && { fontSize: 20 }]}>
+            <Text
+              style={[styles.cardMedName, isSeniorMode && { fontSize: 20 }]}
+            >
               {item.name}
             </Text>
-            <Text style={[styles.cardMedDosage, isSeniorMode && { fontSize: 14 }]}>
+            <Text
+              style={[styles.cardMedDosage, isSeniorMode && { fontSize: 14 }]}
+            >
               {item.dosage} • {item.form} • {item.note || "Sesudah makan"}
             </Text>
           </View>
@@ -144,14 +173,17 @@ export default function ModernDashboard() {
             <View style={styles.timeRow}>
               <Ionicons name="time-outline" size={14} color={colors.primary} />
               <Text style={[styles.cardTime, isSeniorMode && { fontSize: 17 }]}>
-                {item.time}
+                {formatMedicineReminderTimes(item)}
               </Text>
             </View>
             {item.stock !== undefined && (
               <Text
                 style={[
                   styles.stockBadge,
-                  isLowStock && { color: colors.statusMissed, fontWeight: "800" },
+                  isLowStock && {
+                    color: colors.statusMissed,
+                    fontWeight: "800",
+                  },
                 ]}
               >
                 Stok: {item.stock} {isLowStock ? "⚠️" : ""}
@@ -160,7 +192,7 @@ export default function ModernDashboard() {
           </View>
         </View>
 
-        {/* Status Chip & Tap Tip */}
+        {/* Status Chip */}
         <View style={styles.cardFooterRow}>
           <View style={[styles.statusChip, { backgroundColor: badge.bg }]}>
             <Ionicons name={badge.icon} size={14} color={badge.fg} />
@@ -168,19 +200,21 @@ export default function ModernDashboard() {
               {badge.label}
             </Text>
           </View>
-
-          <Text style={styles.tapTipText}>*Ketuk untuk ubah status</Text>
         </View>
 
         {item.missedReason && (
           <View style={styles.missedReasonBox}>
-            <Ionicons name="information-circle" size={14} color={colors.statusMissed} />
+            <Ionicons
+              name="information-circle"
+              size={14}
+              color={colors.statusMissed}
+            />
             <Text style={styles.missedReasonText}>
-              Alasan: "{item.missedReason}"
+              Alasan: &quot;{item.missedReason}&quot;
             </Text>
           </View>
         )}
-      </Pressable>
+      </View>
     );
   };
 
@@ -205,7 +239,9 @@ export default function ModernDashboard() {
           </Text>
           <View style={styles.conditionBadge}>
             <Ionicons name="heart" size={11} color={colors.primary} />
-            <Text style={styles.conditionText}>{userProfile.condition}</Text>
+            <Text style={styles.conditionText}>
+              {userProfile.condition || "Riwayat medis belum diisi"}
+            </Text>
           </View>
         </Pressable>
 
@@ -218,16 +254,7 @@ export default function ModernDashboard() {
           </Pressable>
           <Pressable
             style={styles.headerActionBtn}
-            onPress={() => {
-              const nextRole = currentRole === "patient" ? "caregiver" : "patient";
-              switchRole(nextRole);
-              Alert.alert(
-                "Peran Aplikasi Diubah",
-                nextRole === "caregiver"
-                  ? "Beralih ke Mode Pendamping Keluarga."
-                  : "Beralih ke Mode Pasien Utama."
-              );
-            }}
+            onPress={() => router.push("/login")}
           >
             <Ionicons name="swap-horizontal" size={20} color={colors.primary} />
           </Pressable>
@@ -256,21 +283,37 @@ export default function ModernDashboard() {
       {/* 3. Hero Card: Jadwal Obat Berikutnya (Next Dose) */}
       <Pressable
         style={[styles.heroCard, isSeniorMode && { padding: 24 }]}
-        onPress={() => router.push("/reminder")}
+        onPress={() =>
+          router.push(totalCount === 0 ? "/add-medication" : "/reminder")
+        }
       >
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+          }}
+        >
           <View style={{ flex: 1, paddingRight: 8 }}>
             <View style={styles.heroTag}>
               <Ionicons name="alarm" size={13} color="#FFF" />
               <Text style={styles.heroTagText}>JADWAL BERIKUTNYA</Text>
             </View>
-            <Text style={[styles.heroMedName, isSeniorMode && { fontSize: 26 }]}>
-              {nextMed ? nextMed.name : "Semua Dosis Selesai! 🎉"}
+            <Text
+              style={[styles.heroMedName, isSeniorMode && { fontSize: 26 }]}
+            >
+              {nextMed
+                ? nextMed.name
+                : totalCount === 0
+                  ? "Belum ada jadwal obat"
+                  : "Semua Dosis Selesai! 🎉"}
             </Text>
             <Text style={[styles.heroMedSub, isSeniorMode && { fontSize: 15 }]}>
               {nextMed
-                ? `${nextMed.dosage} • Pukul ${nextMed.time} WIB • ${nextMed.note || "Sesudah makan"}`
-                : "Luar biasa! Semua jadwal obat hari ini sudah Anda minum dengan teratur."}
+                ? `${nextMed.dosage} • ${nextMed.frequency === "Bila perlu (PRN)" ? "Sesuai kebutuhan" : `Pukul ${formatMedicineReminderTimes(nextMed)} WIB`} • ${nextMed.note || "Sesudah makan"}`
+                : totalCount === 0
+                  ? "Tambahkan jadwal obat untuk memulai."
+                  : "Luar biasa! Semua jadwal obat hari ini sudah Anda minum dengan teratur."}
             </Text>
           </View>
           <View style={styles.heroArrowBtn}>
@@ -283,8 +326,14 @@ export default function ModernDashboard() {
       <View style={styles.adherenceCard}>
         <View style={styles.adherenceHeader}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Ionicons name="shield-checkmark" size={18} color={colors.primary} />
-            <Text style={[styles.adherenceTitle, isSeniorMode && { fontSize: 18 }]}>
+            <Ionicons
+              name="shield-checkmark"
+              size={18}
+              color={colors.primary}
+            />
+            <Text
+              style={[styles.adherenceTitle, isSeniorMode && { fontSize: 18 }]}
+            >
               Kepatuhan Hari Ini
             </Text>
           </View>
@@ -294,7 +343,13 @@ export default function ModernDashboard() {
         </View>
 
         <Text style={styles.adherenceSubText}>
-          {takenCount} dari {totalCount} obat sudah diminum tepat waktu
+          {isLoadingMedicines
+            ? "Memuat jadwal obat..."
+            : medicinesError
+              ? "Data jadwal obat tidak dapat dimuat."
+              : totalCount === 0
+                ? "Belum ada jadwal obat untuk dihitung."
+                : `${takenCount} dari ${totalCount} obat sudah dicatat diminum`}
         </Text>
 
         <View style={styles.progressBarTrack}>
@@ -308,7 +363,12 @@ export default function ModernDashboard() {
           style={styles.shortcutItem}
           onPress={() => router.push("/schedule")}
         >
-          <View style={[styles.shortcutIconWrap, { backgroundColor: colors.primaryLight }]}>
+          <View
+            style={[
+              styles.shortcutIconWrap,
+              { backgroundColor: colors.primaryLight },
+            ]}
+          >
             <Ionicons name="calendar" size={20} color={colors.primary} />
           </View>
           <Text style={styles.shortcutLabel}>Jadwal</Text>
@@ -318,7 +378,9 @@ export default function ModernDashboard() {
           style={styles.shortcutItem}
           onPress={() => router.push("/reminder")}
         >
-          <View style={[styles.shortcutIconWrap, { backgroundColor: "#FEF3C7" }]}>
+          <View
+            style={[styles.shortcutIconWrap, { backgroundColor: "#FEF3C7" }]}
+          >
             <Ionicons name="alarm" size={20} color="#B45309" />
           </View>
           <Text style={styles.shortcutLabel}>Alarm</Text>
@@ -328,7 +390,9 @@ export default function ModernDashboard() {
           style={styles.shortcutItem}
           onPress={() => router.push("/history")}
         >
-          <View style={[styles.shortcutIconWrap, { backgroundColor: "#E0E7FF" }]}>
+          <View
+            style={[styles.shortcutIconWrap, { backgroundColor: "#E0E7FF" }]}
+          >
             <Ionicons name="stats-chart" size={20} color="#4338CA" />
           </View>
           <Text style={styles.shortcutLabel}>Riwayat</Text>
@@ -338,7 +402,9 @@ export default function ModernDashboard() {
           style={styles.shortcutItem}
           onPress={() => router.push("/explore")}
         >
-          <View style={[styles.shortcutIconWrap, { backgroundColor: "#FCE7F3" }]}>
+          <View
+            style={[styles.shortcutIconWrap, { backgroundColor: "#FCE7F3" }]}
+          >
             <Ionicons name="book" size={20} color="#BE185D" />
           </View>
           <Text style={styles.shortcutLabel}>Edukasi</Text>
@@ -352,7 +418,8 @@ export default function ModernDashboard() {
           <View style={{ flex: 1, marginLeft: 10 }}>
             <Text style={styles.stockAlertTitle}>Perlu Refill Stok Obat</Text>
             <Text style={styles.stockAlertDesc}>
-              {lowStockMedicines.map((m) => m.name).join(", ")} tersisa ≤ 3 dosis.
+              {lowStockMedicines.map((m) => m.name).join(", ")} tersisa ≤ 3
+              dosis.
             </Text>
           </View>
         </View>
@@ -364,7 +431,9 @@ export default function ModernDashboard() {
           <Text style={[styles.sectionTitle, isSeniorMode && { fontSize: 20 }]}>
             Jadwal Obat Harian
           </Text>
-          <Text style={styles.sectionSubTitle}>Ketuk card untuk mengubah status</Text>
+          <Text style={styles.sectionSubTitle}>
+            Kelola status melalui Jadwal atau Pengingat
+          </Text>
         </View>
         <Pressable
           style={styles.addMedBtn}
@@ -378,26 +447,50 @@ export default function ModernDashboard() {
       {/* Filter Tabs (Semua / Belum / Selesai) */}
       <View style={styles.filterRow}>
         <Pressable
-          style={[styles.filterChip, filterStatus === "all" && styles.filterChipActive]}
+          style={[
+            styles.filterChip,
+            filterStatus === "all" && styles.filterChipActive,
+          ]}
           onPress={() => setFilterStatus("all")}
         >
-          <Text style={[styles.filterChipText, filterStatus === "all" && styles.filterChipTextActive]}>
+          <Text
+            style={[
+              styles.filterChipText,
+              filterStatus === "all" && styles.filterChipTextActive,
+            ]}
+          >
             Semua ({medicines.length})
           </Text>
         </Pressable>
         <Pressable
-          style={[styles.filterChip, filterStatus === "pending" && styles.filterChipActive]}
+          style={[
+            styles.filterChip,
+            filterStatus === "pending" && styles.filterChipActive,
+          ]}
           onPress={() => setFilterStatus("pending")}
         >
-          <Text style={[styles.filterChipText, filterStatus === "pending" && styles.filterChipTextActive]}>
+          <Text
+            style={[
+              styles.filterChipText,
+              filterStatus === "pending" && styles.filterChipTextActive,
+            ]}
+          >
             Belum Selesai ({totalCount - takenCount})
           </Text>
         </Pressable>
         <Pressable
-          style={[styles.filterChip, filterStatus === "taken" && styles.filterChipActive]}
+          style={[
+            styles.filterChip,
+            filterStatus === "taken" && styles.filterChipActive,
+          ]}
           onPress={() => setFilterStatus("taken")}
         >
-          <Text style={[styles.filterChipText, filterStatus === "taken" && styles.filterChipTextActive]}>
+          <Text
+            style={[
+              styles.filterChipText,
+              filterStatus === "taken" && styles.filterChipTextActive,
+            ]}
+          >
             Sudah Diminum ({takenCount})
           </Text>
         </Pressable>
@@ -409,17 +502,56 @@ export default function ModernDashboard() {
     <View style={styles.screen}>
       <View style={[styles.content, { paddingTop: insets.top + 8 }]}>
         <FlatList
+          style={{ flex: 1 }}
           data={filteredMedicines}
           keyExtractor={(item) => item.id}
           renderItem={renderMedicineCard}
           ListHeaderComponent={headerComponent}
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 80 }}
+          contentContainerStyle={{
+            paddingHorizontal: 20,
+            paddingBottom: 24,
+          }}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <Ionicons name="checkmark-done-circle" size={48} color={colors.primary} />
-              <Text style={styles.emptyTitle}>Tidak ada jadwal obat</Text>
-              <Text style={styles.emptyDesc}>Semua obat untuk kategori ini telah selesai atau belum ditambahkan.</Text>
+              <Ionicons
+                name={
+                  medicinesError
+                    ? "alert-circle-outline"
+                    : isLoadingMedicines
+                      ? "hourglass-outline"
+                      : "medical-outline"
+                }
+                size={48}
+                color={medicinesError ? colors.statusMissed : colors.primary}
+              />
+              <Text style={styles.emptyTitle}>
+                {isLoadingMedicines
+                  ? "Memuat jadwal obat..."
+                  : medicinesError
+                    ? "Jadwal obat gagal dimuat"
+                    : medicines.length > 0
+                      ? "Tidak ada obat pada kategori ini"
+                      : "Belum ada jadwal obat"}
+              </Text>
+              <Text style={styles.emptyDesc}>
+                {medicinesError ||
+                  (isLoadingMedicines
+                    ? "Mohon tunggu sebentar."
+                    : medicines.length > 0
+                      ? "Coba pilih filter lain untuk melihat jadwal obat."
+                      : "Tambahkan jadwal obat untuk mulai memantau dosis.")}
+              </Text>
+              {!isLoadingMedicines &&
+              !medicinesError &&
+              medicines.length === 0 ? (
+                <Pressable
+                  style={styles.addMedBtn}
+                  onPress={() => router.push("/add-medication")}
+                >
+                  <Text style={styles.addMedBtnText}>Tambah Jadwal Obat</Text>
+                </Pressable>
+              ) : null}
             </View>
           }
         />

@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Alert,
   Pressable,
@@ -11,6 +11,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
+import { useAuth } from "../context/AuthContext";
+import { supabase } from "../lib/supabase";
 import { colors, shadows } from "../styles/theme";
 
 interface HistoryLogItem {
@@ -18,92 +20,129 @@ interface HistoryLogItem {
   medName: string;
   dosage: string;
   form: string;
-  date: string;
-  time: string;
+  recordedAt: string;
   status: "taken" | "missed" | "snoozed";
   reason?: string;
   note?: string;
 }
 
+interface HistoryRow {
+  id: string;
+  status: "taken" | "pending" | "missed" | "snoozed";
+  reason: string | null;
+  recorded_at: string;
+  medicines: {
+    name: string;
+    dosage: string;
+    form: string;
+    note: string | null;
+  }[];
+}
+
+function getLocalDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
-  const { medicines, isSeniorMode } = useApp();
+  const { isSeniorMode } = useApp();
+  const { user } = useAuth();
 
   const [filterType, setFilterType] = useState<"all" | "taken" | "missed" | "snoozed">("all");
+  const [historyResult, setHistoryResult] = useState<{
+    userId: string;
+    logs: HistoryLogItem[];
+    error: string | null;
+  } | null>(null);
+  const isLoadingHistory = !!user && historyResult?.userId !== user.id;
+  const allLogs =
+    user && historyResult?.userId === user.id ? historyResult.logs : [];
+  const historyError =
+    user && historyResult?.userId === user.id ? historyResult.error : null;
 
-  // Weekly analytics data
-  const weeklyStats = [
-    { day: "Sen", percent: 100, date: "17 Okt" },
-    { day: "Sel", percent: 85, date: "18 Okt" },
-    { day: "Rab", percent: 65, date: "19 Okt" },
-    { day: "Kam", percent: 100, date: "20 Okt" },
-    { day: "Jum", percent: 100, date: "21 Okt" },
-    { day: "Sab", percent: 75, date: "22 Okt" },
-    { day: "Min", percent: 90, date: "23 Okt" },
-  ];
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
 
-  const averageAdherence = Math.round(
-    weeklyStats.reduce((sum, item) => sum + item.percent, 0) / weeklyStats.length
-  );
+    let active = true;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("adherence_history")
+          .select("id,status,reason,recorded_at,medicines(name,dosage,form,note)")
+          .eq("user_id", user.id)
+          .order("recorded_at", { ascending: false })
+          .limit(100);
+        if (!active) return;
+        if (error) {
+          setHistoryResult({ userId: user.id, logs: [], error: error.message });
+          return;
+        }
 
-  // Histori log statis + dinamis dari medicines
-  const dynamicLogs: HistoryLogItem[] = medicines.map((m) => ({
-    id: `dyn-${m.id}`,
-    medName: m.name,
-    dosage: m.dosage,
-    form: m.form,
-    date: "Hari ini, 23 Okt 2026",
-    time: m.time,
-    status: (m.status === "pending" ? "taken" : m.status) as "taken" | "missed" | "snoozed",
-    reason: m.missedReason,
-    note: m.note,
-  }));
+        const rows = (data ?? []) as HistoryRow[];
+        const logs = rows.flatMap((row) => {
+            const medicine = row.medicines[0];
+            if (row.status === "pending" || !medicine) return [];
+            return [{
+              id: row.id,
+              medName: medicine.name,
+              dosage: medicine.dosage,
+              form: medicine.form,
+              recordedAt: row.recorded_at,
+              status: row.status,
+              reason: row.reason ?? undefined,
+              note: medicine.note ?? undefined,
+            }];
+          });
+        setHistoryResult({ userId: user.id, logs, error: null });
+      } catch (error: unknown) {
+        if (!active) return;
+        setHistoryResult({
+          userId: user.id,
+          logs: [],
+          error:
+            error instanceof Error ? error.message : "Gagal memuat riwayat.",
+        });
+      }
+    })();
 
-  const pastLogs: HistoryLogItem[] = [
-    {
-      id: "hist-1",
-      medName: "Amlodipine",
-      dosage: "5 mg",
-      form: "Tablet",
-      date: "Kemarin, 22 Okt 2026",
-      time: "07:00",
-      status: "taken",
-      note: "Sesudah makan",
-    },
-    {
-      id: "hist-2",
-      medName: "Metformin",
-      dosage: "500 mg",
-      form: "Tablet",
-      date: "Kemarin, 22 Okt 2026",
-      time: "12:30",
-      status: "taken",
-      note: "Bersama makan",
-    },
-    {
-      id: "hist-3",
-      medName: "Captopril",
-      dosage: "25 mg",
-      form: "Tablet",
-      date: "Kemarin, 22 Okt 2026",
-      time: "21:00",
-      status: "missed",
-      reason: "Ketiduran lebih awal",
-      note: "Sebelum tidur",
-    },
-    {
-      id: "hist-4",
-      medName: "Glimepiride",
-      dosage: "2 mg",
-      form: "Tablet",
-      date: "21 Okt 2026",
-      time: "18:00",
-      status: "taken",
-      note: "Sebelum makan",
-    },
-  ];
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
-  const allLogs = [...dynamicLogs, ...pastLogs];
+  const now = new Date();
+  const weeklyStats = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - (6 - index),
+    );
+    const dayLogs = allLogs.filter(
+      (log) => getLocalDateKey(new Date(log.recordedAt)) === getLocalDateKey(date),
+    );
+    const taken = dayLogs.filter((log) => log.status === "taken").length;
+    return {
+      day: date.toLocaleDateString("id-ID", { weekday: "short" }),
+      percent:
+        dayLogs.length > 0 ? Math.round((taken / dayLogs.length) * 100) : null,
+    };
+  });
+  const daysWithLogs = weeklyStats.filter((item) => item.percent !== null);
+  const averageAdherence =
+    daysWithLogs.length > 0
+      ? Math.round(
+          daysWithLogs.reduce((sum, item) => sum + (item.percent ?? 0), 0) /
+            daysWithLogs.length,
+        )
+      : null;
+  const takenCount = allLogs.filter((log) => log.status === "taken").length;
+  const missedCount = allLogs.filter((log) => log.status === "missed").length;
+  const snoozedCount = allLogs.filter((log) => log.status === "snoozed").length;
 
   const filteredLogs = allLogs.filter((log) => {
     if (filterType === "all") return true;
@@ -118,16 +157,20 @@ export default function HistoryScreen() {
 
   const handleExportPDF = () => {
     Alert.alert(
-      "📄 Ekspor Laporan PDF Selesai",
-      "Ringkasan audit kepatuhan konsumsi obat pasien berhasil dibuat dalam format PDF (A4 standar medis). Siap dikirimkan ke Dokter atau dicetak.",
+      "Simulasi ekspor PDF",
+      "Fitur ini hanya demonstrasi. File PDF belum dibuat atau disimpan.",
       [{ text: "Tutup" }]
     );
   };
 
   return (
     <View style={styles.container}>
-      <View style={[styles.content, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 80 }]}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Header */}
           <View style={styles.header}>
             <View>
@@ -136,7 +179,7 @@ export default function HistoryScreen() {
                 Riwayat & Kepatuhan
               </Text>
               <Text style={styles.subtitle}>
-                Analisis kepatuhan minum obat dan histori harian
+                Riwayat yang tercatat pada akun ini (maksimal 100 data terbaru)
               </Text>
             </View>
             <Pressable style={styles.exportBtn} onPress={handleExportPDF}>
@@ -149,30 +192,36 @@ export default function HistoryScreen() {
             <View style={styles.scoreRow}>
               <View>
                 <View style={styles.streakBadge}>
-                  <Text style={styles.streakText}>🔥 5 HARI STREAK DISIPLIN</Text>
+                  <Text style={styles.streakText}>RINGKASAN LOG TERSIMPAN</Text>
                 </View>
-                <Text style={styles.scoreTitle}>Skor Kepatuhan Mingguan</Text>
-                <Text style={styles.scoreDesc}>Status: Sangat Baik (Target ≥ 80%)</Text>
+                <Text style={styles.scoreTitle}>Kepatuhan 7 Hari Terakhir</Text>
+                <Text style={styles.scoreDesc}>
+                  {averageAdherence === null
+                    ? "Belum ada log untuk dihitung"
+                    : "Rata-rata dari hari yang memiliki log"}
+                </Text>
               </View>
               <View style={styles.scoreCircle}>
-                <Text style={styles.scoreNumber}>{averageAdherence}%</Text>
+                <Text style={styles.scoreNumber}>
+                  {averageAdherence === null ? "—" : `${averageAdherence}%`}
+                </Text>
               </View>
             </View>
 
             {/* Metrics pills */}
             <View style={styles.metricsBox}>
               <View style={styles.metricCol}>
-                <Text style={styles.metricVal}>28</Text>
+                <Text style={styles.metricVal}>{takenCount}</Text>
                 <Text style={styles.metricLbl}>Dosis Diminum</Text>
               </View>
               <View style={styles.metricDivider} />
               <View style={styles.metricCol}>
-                <Text style={[styles.metricVal, { color: colors.statusMissed }]}>3</Text>
+                <Text style={[styles.metricVal, { color: colors.statusMissed }]}>{missedCount}</Text>
                 <Text style={styles.metricLbl}>Terlewat</Text>
               </View>
               <View style={styles.metricDivider} />
               <View style={styles.metricCol}>
-                <Text style={[styles.metricVal, { color: colors.statusSnoozed }]}>4</Text>
+                <Text style={[styles.metricVal, { color: colors.statusSnoozed }]}>{snoozedCount}</Text>
                 <Text style={styles.metricLbl}>Ditunda</Text>
               </View>
             </View>
@@ -182,20 +231,27 @@ export default function HistoryScreen() {
           <View style={styles.chartCard}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={styles.chartTitle}>Grafik Kepatuhan 7 Hari Terakhir</Text>
-              <Text style={styles.chartSub}>Rata-rata: {averageAdherence}%</Text>
+              <Text style={styles.chartSub}>
+                Rata-rata: {averageAdherence === null ? "—" : `${averageAdherence}%`}
+              </Text>
             </View>
 
             <View style={styles.chartArea}>
               {weeklyStats.map((item, index) => (
                 <View key={index} style={styles.chartCol}>
-                  <Text style={styles.barPercent}>{item.percent}%</Text>
+                  <Text style={styles.barPercent}>
+                    {item.percent === null ? "—" : `${item.percent}%`}
+                  </Text>
                   <View style={styles.barTrack}>
                     <View
                       style={[
                         styles.barFill,
                         {
-                          height: `${item.percent}%`,
-                          backgroundColor: getBarColor(item.percent),
+                          height: `${item.percent ?? 0}%`,
+                          backgroundColor:
+                            item.percent === null
+                              ? colors.border
+                              : getBarColor(item.percent),
                         },
                       ]}
                     />
@@ -229,7 +285,7 @@ export default function HistoryScreen() {
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.exportBannerTitle}>Ekspor Laporan ke Dokter</Text>
-              <Text style={styles.exportBannerDesc}>Unduh format PDF untuk ditunjukkan saat konsultasi klinik.</Text>
+              <Text style={styles.exportBannerDesc}>Simulasi antarmuka; file PDF belum dibuat.</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.primary} />
           </Pressable>
@@ -274,6 +330,19 @@ export default function HistoryScreen() {
           </View>
 
           {/* Log List */}
+          {isLoadingHistory ? (
+            <Text style={styles.emptyHistoryText}>Memuat riwayat...</Text>
+          ) : historyError ? (
+            <Text style={styles.emptyHistoryText}>
+              Riwayat gagal dimuat: {historyError}
+            </Text>
+          ) : filteredLogs.length === 0 ? (
+            <Text style={styles.emptyHistoryText}>
+              {allLogs.length === 0
+                ? "Belum ada riwayat yang tersimpan di akun ini."
+                : "Tidak ada riwayat untuk filter ini."}
+            </Text>
+          ) : null}
           <View style={{ gap: 10, marginTop: 10 }}>
             {filteredLogs.map((log) => {
               const isTaken = log.status === "taken";
@@ -320,8 +389,18 @@ export default function HistoryScreen() {
                     </View>
 
                     <View style={{ alignItems: "flex-end" }}>
-                      <Text style={styles.logTime}>{log.time} WIB</Text>
-                      <Text style={styles.logDate}>{log.date.split(",")[0]}</Text>
+                      <Text style={styles.logTime}>
+                        {new Date(log.recordedAt).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </Text>
+                      <Text style={styles.logDate}>
+                        {new Date(log.recordedAt).toLocaleDateString("id-ID", {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </Text>
                     </View>
                   </View>
 
@@ -343,13 +422,13 @@ export default function HistoryScreen() {
                           isSnoozed && { color: colors.statusSnoozed },
                         ]}
                       >
-                        {isTaken ? "Terkonfirmasi Diminum" : isMissed ? "Dosis Terlewat" : "Alarm Ditunda"}
+                        {isTaken ? "Terkonfirmasi Diminum" : isMissed ? "Dosis Terlewat" : "Status Ditunda"}
                       </Text>
                     </View>
 
                     {log.reason && (
                       <Text style={styles.reasonText}>
-                        Alasan: "{log.reason}"
+                        Alasan: &quot;{log.reason}&quot;
                       </Text>
                     )}
                   </View>
@@ -395,6 +474,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  emptyHistoryText: {
+    color: colors.textSecondary,
+    textAlign: "center",
+    paddingVertical: 18,
+    paddingHorizontal: 12,
+    fontSize: 13,
   },
   exportBtn: {
     width: 42,

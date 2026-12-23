@@ -3,6 +3,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { colors, shadows } from '../styles/theme';
 import { Medicine, MedicineStatus } from '../types/medicine';
+import { formatMedicineReminderTimes } from '../utils/medicineLogic';
 
 interface MedicineCardProps {
   medicine: Medicine;
@@ -123,8 +124,11 @@ export const MedicineCard: React.FC<MedicineCardProps> = ({
         <View style={styles.timeAndStatus}>
           <View style={styles.timeRow}>
             <Ionicons name="time-outline" size={14} color={colors.primary} />
-            <Text style={[styles.timeText, isSeniorMode && { fontSize: 16 }]}>
-              {medicine.time}
+            <Text
+              numberOfLines={2}
+              style={[styles.timeText, isSeniorMode && { fontSize: 16 }]}
+            >
+              {formatMedicineReminderTimes(medicine)}
             </Text>
           </View>
           {medicine.stock !== undefined && (
@@ -159,7 +163,7 @@ export const MedicineCard: React.FC<MedicineCardProps> = ({
       {medicine.missedReason && (
         <View style={styles.missedBox}>
           <Text style={styles.missedText}>
-            Alasan: "{medicine.missedReason}"
+            Alasan: &quot;{medicine.missedReason}&quot;
           </Text>
         </View>
       )}
@@ -227,6 +231,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: colors.primary,
+    maxWidth: 130,
+    textAlign: 'right',
   },
   stockBadge: {
     fontSize: 11,

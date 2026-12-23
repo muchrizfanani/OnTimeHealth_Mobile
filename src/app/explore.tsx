@@ -58,6 +58,7 @@ export default function ExploreScreen() {
         setExpandedId(response.data[0].id);
       }
     } catch (err) {
+      setApiSourceInfo("Gagal memuat artikel. Periksa koneksi lalu coba lagi.");
       console.error("[ExploreScreen] Gagal memuat data API:", err);
     } finally {
       setIsLoadingArticles(false);
@@ -65,7 +66,29 @@ export default function ExploreScreen() {
   };
 
   useEffect(() => {
-    loadArticlesFromApi();
+    let active = true;
+    void Promise.resolve()
+      .then(() => fetchHealthEducationArticles())
+      .then((response) => {
+        if (!active) return;
+        setArticles(response.data);
+        setApiSourceInfo(
+          `${response.source === "external_api" ? "REST API Eksternal (dummyjson.com)" : "Cache Lokal Offline"} • ${response.timestamp}`,
+        );
+        if (response.data.length > 0) setExpandedId(response.data[0].id);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setApiSourceInfo("Gagal memuat artikel. Periksa koneksi lalu coba lagi.");
+        console.error("[ExploreScreen] Gagal memuat data API:", error);
+      })
+      .finally(() => {
+        if (active) setIsLoadingArticles(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // ===============================================================
@@ -88,14 +111,14 @@ export default function ExploreScreen() {
         // Blok .then() berjalan bila Promise memanggil resolve()
         setBpomResult(result);
         Alert.alert(
-          "✅ BPOM Terverifikasi Resmi (.resolve)",
-          `Nomor ${result.drugCode} valid dan terdaftar:\n${result.tradeName}\nProdusen: ${result.distributor}`
+          "Format kode cocok (simulasi)",
+          `Awalan ${result.drugCode} lolos pemeriksaan demo. Status registrasi, nama obat, dan produsennya tidak diverifikasi ke BPOM.`
         );
       })
       .catch((error: Error) => {
         // Blok .catch() berjalan bila Promise memanggil reject()
         setBpomError(error.message);
-        Alert.alert("❌ Verifikasi Ditolak (.reject)", error.message);
+        Alert.alert("Format tidak cocok (simulasi)", error.message);
       })
       .finally(() => {
         setIsVerifyingBpom(false);
@@ -117,11 +140,14 @@ export default function ExploreScreen() {
           styles.content,
           {
             paddingTop: insets.top + 10,
-            paddingBottom: insets.bottom + 80,
           },
         ]}
       >
-        <ScrollView showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerBadge}>
@@ -132,7 +158,7 @@ export default function ExploreScreen() {
               Pusat Edukasi Obat
             </Text>
             <Text style={styles.subtitle}>
-              Informasi medis yang diambil secara asynchronous dari API cloud eksternal.
+              Artikel edukasi dimuat dari API; pemeriksaan kode BPOM di bawah hanya simulasi format.
             </Text>
           </View>
 
@@ -165,9 +191,9 @@ export default function ExploreScreen() {
                 <Ionicons name="shield-checkmark" size={20} color="#FFF" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.bpomTitle}>Verifikasi BPOM Asynchronous</Text>
+                <Text style={styles.bpomTitle}>Demo pemeriksaan format kode BPOM</Text>
                 <Text style={styles.bpomSubtitle}>
-                  Uji Promise: .resolve(), .reject(), dan .then()
+                  Simulasi Promise; tidak terhubung ke basis data BPOM
                 </Text>
               </View>
             </View>
@@ -204,14 +230,14 @@ export default function ExploreScreen() {
                 style={styles.quickChip}
                 onPress={() => setBpomInput("BPOM-TR213567891")}
               >
-                <Text style={styles.quickChipText}>Kode Valid (.resolve)</Text>
+                <Text style={styles.quickChipText}>Awalan cocok (simulasi)</Text>
               </Pressable>
               <Pressable
                 style={[styles.quickChip, { borderColor: colors.statusMissedBorder }]}
                 onPress={() => setBpomInput("INVALID-999-X")}
               >
                 <Text style={[styles.quickChipText, { color: colors.statusMissed }]}>
-                  Kode Salah (.reject)
+                  Awalan tidak cocok (simulasi)
                 </Text>
               </Pressable>
             </View>
@@ -221,13 +247,13 @@ export default function ExploreScreen() {
               <View style={styles.bpomSuccessBox}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
-                  <Text style={styles.bpomSuccessTitle}>Resmi Terdaftar di BPOM RI</Text>
+                  <Text style={styles.bpomSuccessTitle}>Awalan cocok (belum diverifikasi)</Text>
                 </View>
                 <Text style={styles.bpomResultText}>
                   Kode: <Text style={{ fontWeight: "800" }}>{bpomResult.drugCode}</Text>
                 </Text>
                 <Text style={styles.bpomResultText}>
-                  Distributor: {bpomResult.distributor}
+                  Nama obat dan distributor: tidak diverifikasi
                 </Text>
                 <Text style={styles.bpomResultTime}>
                   Diverifikasi via Promise.resolve() pada: {bpomResult.verifiedAt}
@@ -240,7 +266,7 @@ export default function ExploreScreen() {
               <View style={styles.bpomErrorBox}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Ionicons name="close-circle" size={18} color={colors.statusMissed} />
-                  <Text style={styles.bpomErrorTitle}>Ditolak oleh Promise (.reject)</Text>
+                  <Text style={styles.bpomErrorTitle}>Format tidak cocok</Text>
                 </View>
                 <Text style={styles.bpomErrorText}>{bpomError}</Text>
               </View>

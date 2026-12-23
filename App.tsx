@@ -44,7 +44,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={globalStyles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
       <View style={globalStyles.container}>
         <Header userName="Rizky Fanani" subtitle="Jadwal Pengingat Obat Hari Ini" />
 

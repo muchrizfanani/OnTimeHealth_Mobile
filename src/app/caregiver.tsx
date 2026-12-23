@@ -1,60 +1,36 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BottomNav from "../components/BottomNav";
 import { useApp } from "../context/AppContext";
 import { colors, shadows } from "../styles/theme";
+import { formatMedicineReminderTimes } from "../utils/medicineLogic";
 
 export default function ModernCaregiverScreen() {
   const insets = useSafeAreaInsets();
-  const { medicines, isSeniorMode } = useApp();
+  const { medicines, adherenceHistory, isSeniorMode, isLoadingMedicines, medicinesError, linkedPatient, isLoadingRelationship, relationshipError } = useApp();
 
   const missed = medicines.filter((m) => m.status === "missed");
   const taken = medicines.filter((m) => m.status === "taken");
 
-  // Grafik Mingguan (Kepatuhan Pasien)
-  const weeklyStats = [
-    { day: "Sen", percent: 100 },
-    { day: "Sel", percent: 85 },
-    { day: "Rab", percent: 60 },
-    { day: "Kam", percent: 100 },
-    { day: "Jum", percent: 100 },
-    { day: "Sab", percent: 75 },
-    { day: "Min", percent: 90 },
-  ];
-
-  const averageWeekly = Math.round(
-    weeklyStats.reduce((sum, item) => sum + item.percent, 0) / weeklyStats.length
-  );
-
-  const getBarColor = (p: number) => {
-    if (p >= 85) return colors.primary;
-    if (p >= 70) return colors.statusSnoozed;
-    return colors.statusMissed;
-  };
-
-  const handleExportPDF = () => {
-    Alert.alert(
-      "📄 Ekspor Laporan Kepatuhan (PDF)",
-      "Laporan kepatuhan minum obat Ibu Siti berhasil dibuat (Format PDF Siap Cetak). Anda dapat mengirimkannya ke WhatsApp dokter atau menyimpannya di dokumen.",
-      [{ text: "Tutup" }]
-    );
-  };
-
   return (
     <View style={styles.container}>
-      <View style={[styles.content, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 80 }]}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Header Caretaker */}
           <View style={styles.headerRow}>
             <View>
               <Text style={styles.badgeText}>MODE KELUARGA / CARETAKER</Text>
-              <Text style={[styles.headerTitle, isSeniorMode && { fontSize: 24 }]}>
-                Pantau Ibu Siti
+                <Text style={[styles.headerTitle, isSeniorMode && { fontSize: 24 }]}> 
+                {linkedPatient ? `Pantau ${linkedPatient.name}` : "Pemantauan Pasien"}
               </Text>
               <Text style={styles.headerSubtitle}>
-                Sinkronisasi otomatis dengan HP Pasien
+                {linkedPatient ? "Jadwal pasien yang terhubung" : "Hubungkan pasien dari menu Profil"}
               </Text>
             </View>
             <View style={styles.avatarFamily}>
@@ -63,7 +39,47 @@ export default function ModernCaregiverScreen() {
           </View>
 
           {/* CRITICAL ALERT: Obat Terlewat */}
-          {missed.length > 0 ? (
+          {isLoadingRelationship || isLoadingMedicines || medicinesError || relationshipError || !linkedPatient || medicines.length === 0 ? (
+            <View
+              style={[
+                styles.goodCard,
+                medicinesError && { backgroundColor: colors.statusMissedBg },
+              ]}
+            >
+              <View style={styles.goodIconWrap}>
+                <Ionicons
+                  name={
+                    isLoadingMedicines
+                      ? "hourglass-outline"
+                      : medicinesError
+                        ? "alert-circle-outline"
+                        : "medical-outline"
+                  }
+                  size={22}
+                  color={medicinesError ? colors.statusMissed : colors.primary}
+                />
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.goodTitle}>
+                  {isLoadingMedicines
+                    ? "Memuat jadwal obat..."
+                    : relationshipError || medicinesError
+                      ? "Jadwal obat gagal dimuat"
+                      : !linkedPatient
+                        ? "Belum terhubung dengan pasien"
+                        : "Belum ada data jadwal"}
+                </Text>
+                <Text style={styles.goodDesc}>
+                  {relationshipError || medicinesError ||
+                    (isLoadingMedicines
+                      ? "Mohon tunggu sebentar."
+                      : !linkedPatient
+                        ? "Minta kode undangan dari pasien, lalu masukkan di halaman Profil."
+                        : "Belum ada jadwal yang dapat dipantau.")}
+                </Text>
+              </View>
+            </View>
+          ) : missed.length > 0 ? (
             missed.map((m) => (
               <View key={m.id} style={styles.criticalCard}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -71,16 +87,11 @@ export default function ModernCaregiverScreen() {
                   <Text style={styles.criticalTitle}>Perhatian: Obat Terlewat!</Text>
                 </View>
                 <Text style={styles.criticalDesc}>
-                  Obat <Text style={{ fontWeight: "800" }}>{m.name}</Text> ({m.dosage}) terjadwal pukul {m.time} belum diminum.
+                  {m.frequency === "Bila perlu (PRN)"
+                    ? <>Obat <Text style={{ fontWeight: "800" }}>{m.name}</Text> ({m.dosage}) ditandai terlewat.</>
+                    : <>Obat <Text style={{ fontWeight: "800" }}>{m.name}</Text> ({m.dosage}) terjadwal pukul {formatMedicineReminderTimes(m)} belum diminum.</>}
                   {m.missedReason ? `\nAlasan pasien: "${m.missedReason}"` : ""}
                 </Text>
-                <Pressable
-                  style={styles.callPatientBtn}
-                  onPress={() => Alert.alert("Telepon Pasien", "Menghubungi nomor HP Ibu Siti...")}
-                >
-                  <Ionicons name="call" size={18} color="#FFF" />
-                  <Text style={styles.callPatientBtnText}>Hubungi Ibu Siti</Text>
-                </Pressable>
               </View>
             ))
           ) : (
@@ -95,68 +106,42 @@ export default function ModernCaregiverScreen() {
             </View>
           )}
 
-          {/* Kartu Analitik Grafik Kepatuhan */}
+          {/* Ringkasan berdasarkan status jadwal pasien */}
           <View style={styles.analyticsCard}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <View>
-                <Text style={styles.analyticsTitle}>Rata-Rata Kepatuhan Mingguan</Text>
-                <Text style={styles.analyticsSub}>7 hari terakhir pemantauan</Text>
-              </View>
-              <View style={styles.scorePill}>
-                <Text style={styles.analyticsScore}>{averageWeekly}%</Text>
-              </View>
-            </View>
-
-            {/* Bar Chart Visual */}
-            <View style={styles.chartRow}>
-              {weeklyStats.map((item, index) => (
-                <View key={index} style={styles.barCol}>
-                  <Text style={styles.barPercentText}>{item.percent}%</Text>
-                  <View style={styles.barTrack}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          height: `${item.percent}%`,
-                          backgroundColor: getBarColor(item.percent),
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text style={styles.barDayText}>{item.day}</Text>
-                </View>
-              ))}
-            </View>
-
-            {/* Tombol Ekspor PDF */}
-            <Pressable style={styles.exportBtn} onPress={handleExportPDF}>
-              <Ionicons name="download-outline" size={18} color={colors.primary} />
-              <Text style={styles.exportBtnText}>Cetak / Ekspor Laporan PDF</Text>
-            </Pressable>
+            <Text style={styles.analyticsTitle}>Jadwal pasien hari ini</Text>
+            <Text style={styles.analyticsSub}>Status diambil dari akun pasien yang terhubung.</Text>
+            <Text style={styles.analyticsTitle}>{taken.length} diminum · {missed.length} terlewat · {medicines.length} total</Text>
           </View>
 
-          {/* Riwayat Obat Yang Sudah Dikonfirmasi */}
-          <Text style={styles.sectionHeading}>Dosis Berhasil Diminum Hari Ini</Text>
-          {taken.length > 0 ? (
-            taken.map((m) => (
-              <View key={m.id} style={styles.historyCard}>
-                <View style={styles.historyIconBox}>
-                  <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
+          {/* Riwayat kepatuhan nyata */}
+          <Text style={styles.sectionHeading}>Riwayat Kepatuhan Terbaru</Text>
+          {adherenceHistory.length > 0 ? (
+            adherenceHistory.map((record) => {
+              const medicine = medicines.find((item) => item.id === record.medicineId);
+              return (
+                <View key={record.id} style={styles.historyCard}>
+                  <View style={styles.historyIconBox}>
+                    <Ionicons
+                      name={record.status === "taken" ? "checkmark-circle" : record.status === "missed" ? "alert-circle" : "time"}
+                      size={22}
+                      color={record.status === "missed" ? colors.statusMissed : colors.primary}
+                    />
+                  </View>
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <Text style={styles.historyName}>{medicine?.name ?? "Obat"} · {record.status === "taken" ? "Diminum" : record.status === "missed" ? "Terlewat" : record.status === "snoozed" ? "Ditunda" : "Menunggu"}</Text>
+                    <Text style={styles.historyDetails}>
+                      {new Date(record.recordedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}
+                      {record.reason ? ` · ${record.reason}` : ""}
+                    </Text>
+                  </View>
                 </View>
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={styles.historyName}>{m.name}</Text>
-                  <Text style={styles.historyDetails}>{m.dosage} • Terkonfirmasi sekitar pukul {m.time} WIB</Text>
-                </View>
-                <View style={styles.verifiedBadge}>
-                  <Text style={styles.verifiedText}>Terkonfirmasi</Text>
-                </View>
-              </View>
-            ))
+              );
+            })
           ) : (
             <View style={styles.emptyTakenBox}>
               <Ionicons name="hourglass-outline" size={24} color={colors.textMuted} />
               <Text style={styles.emptyTakenText}>
-                Belum ada obat yang dikonfirmasi diminum hari ini.
+                Belum ada riwayat kepatuhan yang tercatat.
               </Text>
             </View>
           )}

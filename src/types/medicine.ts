@@ -9,6 +9,7 @@ export interface Medicine {
   dosage: string;
   form: MedicineForm;
   time: string;
+  reminderTimes?: string[];
   status: MedicineStatus;
   note?: string; // Aturan minum / catatan dokter
   duration?: string; // misal: "7 hari" / "Rutin / Seumur Hidup"
@@ -23,10 +24,26 @@ export interface Medicine {
 
 export interface UserProfile {
   name: string;
-  age: number;
-  gender: "Laki-laki" | "Perempuan";
+  age?: number;
+  gender?: "Laki-laki" | "Perempuan";
   condition: string;
   role: "patient" | "caregiver";
+}
+
+export interface CaregiverPatient {
+  id: string;
+  name: string;
+  age?: number;
+  gender?: "Laki-laki" | "Perempuan";
+  condition: string;
+}
+
+export interface AdherenceRecord {
+  id: string;
+  medicineId: string;
+  status: MedicineStatus;
+  reason?: string;
+  recordedAt: string;
 }
 
 export interface DayAdherence {

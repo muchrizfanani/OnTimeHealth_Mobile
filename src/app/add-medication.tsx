@@ -1,7 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -14,8 +16,27 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useApp } from "../context/AppContext";
+import {
+  MedicationReminderResult,
+  scheduleMedicationReminders,
+} from "../lib/medication-reminders";
 import { colors, shadows } from "../styles/theme";
 import { Medicine, MedicineForm } from "../types/medicine";
+import { formatMedicineReminderTimes } from "../utils/medicineLogic";
+
+const defaultTimesForFrequency = (value: string): string[] => {
+  if (value === "1x sehari") return ["08:00"];
+  if (value === "2x sehari") return ["08:00", "20:00"];
+  if (value === "3x sehari") return ["08:00", "14:00", "20:00"];
+  return [];
+};
+
+const formatFileSize = (size?: number): string => {
+  if (size === undefined) return "Ukuran file tidak tersedia";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 export default function AddMedicationScreen() {
   const router = useRouter();
@@ -29,42 +50,115 @@ export default function AddMedicationScreen() {
   const [form, setForm] = useState<MedicineForm>("Tablet");
   const [dosage, setDosage] = useState("1 Tablet (500 mg)");
   const [mealRule, setMealRule] = useState("Sesudah makan");
-  const [time, setTime] = useState("08:00");
   const [frequency, setFrequency] = useState("2x sehari");
+  const [times, setTimes] = useState(defaultTimesForFrequency("2x sehari"));
   const [duration, setDuration] = useState("Rutin / Jangka Panjang");
   const [stock, setStock] = useState("20");
   const [specialNote, setSpecialNote] = useState("");
+  const [prescription, setPrescription] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleNext = () => {
+  const handlePickPrescription = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/*"],
+        copyToCacheDirectory: false,
+        multiple: false,
+      });
+      if (!result.canceled) setPrescription(result.assets[0] ?? null);
+    } catch (error) {
+      Alert.alert(
+        "Gagal memilih resep",
+        error instanceof Error ? error.message : "Silakan coba lagi.",
+      );
+    }
+  };
+
+  const handleFrequencyChange = (nextFrequency: string) => {
+    setFrequency(nextFrequency);
+    setTimes(defaultTimesForFrequency(nextFrequency));
+  };
+
+  const handleNext = async () => {
+    if (isSaving) return;
     if (step === 1 && !name.trim()) {
       Alert.alert("Perhatian", "Silakan masukkan nama obat terlebih dahulu.");
+      return;
+    }
+    if (
+      step === 4 &&
+      frequency !== "Bila perlu (PRN)" &&
+      (times.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) ||
+        new Set(times).size !== times.length)
+    ) {
+      Alert.alert(
+        "Waktu tidak valid",
+        "Masukkan waktu berbeda dalam format 24 jam untuk setiap dosis, misalnya 08:30.",
+      );
       return;
     }
     if (step < 5) {
       setStep(step + 1);
     } else {
-      // Simpan Obat Baru
+      const stockCount = Number(stock);
+      if (!Number.isInteger(stockCount) || stockCount < 0) {
+        Alert.alert("Stok tidak valid", "Masukkan jumlah stok berupa bilangan bulat 0 atau lebih.");
+        return;
+      }
+
+      const reminderTimes = [...times].sort((a, b) => a.localeCompare(b));
       const newMed: Medicine = {
         id: `med-${Date.now()}`,
         name: name.trim(),
         dosage: dosage.trim(),
         dose: dosage.trim(),
         form,
-        time: time.trim() || "08:00",
+        time: reminderTimes[0] ?? "08:00",
+        reminderTimes,
         status: "pending",
         note: specialNote.trim() ? `${mealRule} • ${specialNote.trim()}` : mealRule,
         instruction: specialNote.trim() ? `${mealRule} • ${specialNote.trim()}` : mealRule,
         frequency,
         duration,
-        stock: parseInt(stock, 10) || 10,
+        stock: stockCount,
       };
 
-      addMedicine(newMed);
-      Alert.alert(
-        "🎉 Jadwal Tersimpan",
-        `Obat ${newMed.name} berhasil ditambahkan dan pengingat telah diaktifkan!`,
-        [{ text: "OK", onPress: () => router.back() }]
-      );
+      setIsSaving(true);
+      try {
+        const savedMedicine = await addMedicine(newMed);
+        let reminderResult: MedicationReminderResult;
+        try {
+          reminderResult = await scheduleMedicationReminders(savedMedicine);
+        } catch (error) {
+          Alert.alert(
+            "Jadwal tersimpan, pengingat gagal dijadwalkan",
+            error instanceof Error ? error.message : "Silakan coba lagi.",
+            [{ text: "OK", onPress: () => router.back() }],
+          );
+          return;
+        }
+
+        const reminderMessage =
+          reminderResult === "scheduled"
+            ? `Pengingat harian dijadwalkan pukul ${formatMedicineReminderTimes(savedMedicine)}. Waktu pengiriman dapat dipengaruhi pengaturan perangkat.`
+            : reminderResult === "permission-denied"
+              ? "Jadwal tersimpan, tetapi izin notifikasi ditolak. Aktifkan izin notifikasi di pengaturan perangkat untuk menerima pengingat."
+              : reminderResult === "unsupported"
+                ? "Jadwal tersimpan, tetapi notifikasi lokal hanya tersedia di aplikasi iOS dan Android."
+                : "Jadwal tersimpan. Obat PRN tidak mendapat pengingat harian otomatis.";
+
+        Alert.alert("Jadwal tersimpan", reminderMessage, [
+          { text: "OK", onPress: () => router.back() },
+        ]);
+      } catch (error) {
+        Alert.alert(
+          "Gagal menyimpan jadwal",
+          error instanceof Error ? error.message : "Silakan coba lagi.",
+        );
+      } finally {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -107,7 +201,12 @@ export default function AddMedicationScreen() {
         <View style={[styles.progressBarFill, { width: `${(step / 5) * 100}%` }]} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* STEP 1: NAMA OBAT */}
         {step === 1 && (
           <View style={styles.stepCard}>
@@ -209,7 +308,14 @@ export default function AddMedicationScreen() {
             />
 
             <Text style={[styles.label, { marginTop: 18 }]}>Aturan Minum Terhadap Makanan:</Text>
-            <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+                marginTop: 8,
+              }}
+            >
               {mealRules.map((rule) => (
                 <Pressable
                   key={rule}
@@ -230,6 +336,48 @@ export default function AddMedicationScreen() {
                 </Pressable>
               ))}
             </View>
+
+            <Text style={[styles.label, { marginTop: 18 }]}>Lampiran Resep (Opsional):</Text>
+            <Pressable
+              style={[styles.optionCard, { marginTop: 4 }]}
+              onPress={() => void handlePickPrescription()}
+            >
+              <View style={styles.iconWrap}>
+                <Ionicons name="document-attach" size={22} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1, marginLeft: 14 }}>
+                <Text style={styles.optionTitle}>
+                  {prescription ? "Ganti dokumen resep" : "Pilih PDF atau foto resep"}
+                </Text>
+                <Text style={styles.optionDesc}>PDF atau gambar dari perangkat</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+            </Pressable>
+            {prescription && (
+              <View style={styles.filePreview}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fileName} numberOfLines={1}>
+                    {prescription.name}
+                  </Text>
+                  <Text style={styles.optionDesc}>
+                    {prescription.mimeType ?? "Tipe file tidak tersedia"} • {formatFileSize(prescription.size)}
+                  </Text>
+                  <Text style={styles.fileUri} numberOfLines={2}>
+                    {prescription.uri}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityLabel="Hapus pilihan resep"
+                  onPress={() => setPrescription(null)}
+                  hitSlop={8}
+                >
+                  <Ionicons name="close-circle" size={22} color={colors.statusMissed} />
+                </Pressable>
+              </View>
+            )}
+            <Text style={styles.helperText}>
+              Dokumen hanya dipratinjau dari perangkat ini dan tidak diunggah atau disimpan ke akun.
+            </Text>
           </View>
         )}
 
@@ -240,7 +388,7 @@ export default function AddMedicationScreen() {
               <Ionicons name="alarm" size={24} color={colors.primary} />
             </View>
             <Text style={styles.stepTitle}>Kapan obat harus diminum?</Text>
-            <Text style={styles.stepDesc}>Atur jam dan frekuensi alarm berbunyi secara berkala.</Text>
+            <Text style={styles.stepDesc}>Atur waktu untuk setiap dosis harian.</Text>
 
             <Text style={styles.label}>Frekuensi Minum:</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
@@ -251,7 +399,7 @@ export default function AddMedicationScreen() {
                     styles.chip,
                     frequency === freq && styles.chipActive,
                   ]}
-                  onPress={() => setFrequency(freq)}
+                  onPress={() => handleFrequencyChange(freq)}
                 >
                   <Text
                     style={[
@@ -265,17 +413,33 @@ export default function AddMedicationScreen() {
               ))}
             </View>
 
-            <Text style={[styles.label, { marginTop: 18 }]}>Waktu Alarm (Jam : Menit WIB):</Text>
-            <TextInput
-              style={[
-                styles.input,
-                { fontSize: 24, textAlign: "center", fontWeight: "900", color: colors.primaryDark },
-              ]}
-              placeholder="08:00"
-              placeholderTextColor={colors.textMuted}
-              value={time}
-              onChangeText={setTime}
-            />
+            {frequency !== "Bila perlu (PRN)" &&
+              times.map((time, index) => (
+                <View key={`dose-time-${index}`} style={{ marginTop: index === 0 ? 12 : 10 }}>
+                  <Text style={styles.label}>Waktu Dosis {index + 1} (24 jam):</Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      { fontSize: 24, textAlign: "center", fontWeight: "900", color: colors.primaryDark },
+                    ]}
+                    placeholder={defaultTimesForFrequency(frequency)[index]}
+                    placeholderTextColor={colors.textMuted}
+                    value={time}
+                    onChangeText={(value) =>
+                      setTimes((current) =>
+                        current.map((currentTime, currentIndex) =>
+                          currentIndex === index ? value : currentTime,
+                        ),
+                      )
+                    }
+                  />
+                </View>
+              ))}
+            <Text style={styles.helperText}>
+              {frequency === "Bila perlu (PRN)"
+                ? "Obat PRN tidak dijadwalkan otomatis. Catat dan minum sesuai arahan tenaga kesehatan."
+                : "Pengingat lokal berulang setiap hari sampai jadwal dihapus. Sistem operasi dapat menunda notifikasi; ikuti durasi dan arahan tenaga kesehatan."}
+            </Text>
           </View>
         )}
 
@@ -319,15 +483,22 @@ export default function AddMedicationScreen() {
 
       {/* Footer Navigasi */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 14 }]}>
-        <Pressable style={styles.submitBtn} onPress={handleNext}>
+        <Pressable
+          style={[styles.submitBtn, isSaving && { opacity: 0.7 }]}
+          onPress={handleNext}
+          disabled={isSaving}
+        >
+          {isSaving ? <ActivityIndicator size="small" color="#FFF" /> : null}
           <Text style={[styles.submitBtnText, isSeniorMode && { fontSize: 18 }]}>
-            {step === 5 ? "Simpan & Aktifkan Alarm" : "Lanjutkan"}
+            {isSaving ? "Menyimpan..." : step === 5 ? "Simpan Jadwal" : "Lanjutkan"}
           </Text>
-          <Ionicons
-            name={step === 5 ? "checkmark-circle" : "arrow-forward"}
-            size={20}
-            color="#FFF"
-          />
+          {!isSaving ? (
+            <Ionicons
+              name={step === 5 ? "checkmark-circle" : "arrow-forward"}
+              size={20}
+              color="#FFF"
+            />
+          ) : null}
         </Pressable>
       </View>
     </KeyboardAvoidingView>
@@ -409,6 +580,33 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: colors.textPrimary,
     marginBottom: 6,
+  },
+  helperText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 8,
+  },
+  filePreview: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  fileName: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  fileUri: {
+    color: colors.textMuted,
+    fontSize: 10,
+    marginTop: 3,
   },
   input: {
     backgroundColor: "#F8FAFC",

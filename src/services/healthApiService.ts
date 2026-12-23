@@ -13,7 +13,6 @@ import {
   ExternalPostResponse,
   HealthArticle,
 } from "../types/api";
-import { delay } from "../utils/delay";
 import { getJsonFromApi } from "./api";
 
 // Fallback data lokal bila pengguna offline
@@ -116,8 +115,7 @@ export async function fetchHealthEducationArticles(): Promise<ApiResponse<Health
 // ===============================================================
 
 /**
- * Memverifikasi keaslian nomor registrasi izin edar BPOM obat.
- * Mendemonstrasikan penggunaan resolve() saat valid dan reject() saat kode salah.
+ * Memeriksa pola awalan kode untuk demonstrasi Promise; bukan verifikasi BPOM.
  */
 export function verifyBPOMRegistration(code: string): Promise<BPOMVerificationResult> {
   return new Promise((resolve, reject) => {
@@ -146,9 +144,9 @@ export function verifyBPOMRegistration(code: string): Promise<BPOMVerificationRe
         const result: BPOMVerificationResult = {
           valid: true,
           drugCode: cleanCode,
-          tradeName: "Obat Bersertifikasi Resmi Farmasi",
-          distributor: "PT Kimia Farma / PT Kalbe Farma Tbk",
-          activeSubstance: "Zat Aktif Teruji Klinis & Terdaftar di BPOM RI",
+          tradeName: "Tidak diverifikasi",
+          distributor: "Tidak diverifikasi",
+          activeSubstance: "Tidak diverifikasi",
           verifiedAt: new Date().toLocaleString("id-ID"),
         };
         resolve(result);
@@ -156,7 +154,7 @@ export function verifyBPOMRegistration(code: string): Promise<BPOMVerificationRe
         // Panggil reject() saat nomor registrasi tidak valid
         reject(
           new Error(
-            `Nomor "${cleanCode}" tidak terdaftar di direktori BPOM. Awalan yang valid: BPOM-, DKL, POM, GBL, atau DTL.`
+            `Format "${cleanCode}" tidak cocok dengan awalan yang diperiksa oleh demo. Ini bukan pengecekan ke direktori BPOM.`
           )
         );
       }
